@@ -52,7 +52,7 @@ def _caption(canvas: Image.Image, box: tuple[int, int, int, int], lines: list[st
 
 
 def compose(card: Image.Image, lines: list[str], size: tuple[int, int]) -> Image.Image:
-    """Fit the whole card on the canvas and put the caption in the spare space."""
+    """Fit the whole card on the canvas and centre it, or add a caption in the spare space."""
     width, height = size
     canvas = Image.new("RGB", size, "white")
     if card.mode in ("RGBA", "LA", "P"):

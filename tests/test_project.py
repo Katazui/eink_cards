@@ -10,7 +10,7 @@ from pokemon_card import __main__ as cli
 from pokemon_card import catalog, display
 from pokemon_card.dither import METHODS, dither
 from pokemon_card.panels import PANELS, WHITE
-from pokemon_card.render import render, to_frame
+from pokemon_card.render import compose, render, to_frame
 from pokemon_card.sample import LINES, sample_card
 
 ALL = list(PANELS.values())
@@ -50,6 +50,23 @@ def test_dithering_keeps_average_brightness(method):
     result = dither(Image.new("RGB", (64, 64), (128,) * 3), panel, method)
     seen = [panel.inks[i].seen[0] for i in result.tobytes()]
     assert abs(sum(seen) / len(seen) - 128) < 12
+
+
+@pytest.mark.parametrize("size", [(280, 480), (480, 280), (480, 800), (800, 480)])
+def test_without_caption_the_whole_card_is_centred(size):
+    canvas = compose(Image.new("RGB", (600, 825), "black"), [], size)
+    left, top, right, bottom = canvas.convert("L").point(lambda v: 255 - v).getbbox()
+    assert right - left == size[0] or bottom - top == size[1]  # as large as possible
+    assert abs((right - left) / (bottom - top) - 600 / 825) < 0.01  # nothing cut or stretched
+    assert abs(left - (size[0] - right)) <= 1 and abs(top - (size[1] - bottom)) <= 1
+
+
+@pytest.mark.parametrize("flags, expected", [([], False), (["--caption"], True)])
+def test_caption_is_off_unless_asked_for(tmp_path, flags, expected):
+    out = tmp_path / "card.png"
+    assert cli.main(["show", "sample", "--panel", "epd3in7", "--out", str(out), *flags]) == 0
+    below_card = Image.open(out).convert("L").crop((0, 436, 280, 480))
+    assert (below_card.getextrema()[0] < 255) == expected
 
 
 def test_flip_turns_the_picture_but_not_the_preview():

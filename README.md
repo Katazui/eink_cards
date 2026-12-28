@@ -36,7 +36,7 @@ python -m pokemon_card search pikachu            # find card ids
 python -m pokemon_card clear                     # blank the panel before storing it
 ```
 
-Add `--out card.png` to save a preview instead of using the panel. Choose your cards, panel, dithering and orientation in `deck.toml`.
+Add `--out card.png` to save a preview instead of using the panel. Choose your cards, panel, dithering and orientation in `deck.toml`. The whole card is shown on its own; set `caption = true` there, or add `--caption`, to include its name, set and rarity.
 
 ## Use another panel
 

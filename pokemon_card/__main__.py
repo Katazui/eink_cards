@@ -50,7 +50,8 @@ def _show_card(card_id: str, args) -> None:
 
 
 def _render(image: Image.Image, lines: list[str], args) -> Frame:
-    return render(image, lines, get_panel(args.panel), args.dither, args.orientation, args.flip)
+    return render(image, lines if args.caption else [], get_panel(args.panel), args.dither,
+                  args.orientation, args.flip)
 
 
 def _slideshow(cards: list[str], args) -> None:
@@ -77,6 +78,8 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     look.add_argument("--orientation", default=config["orientation"],
                       choices=("portrait", "landscape"))
     look.add_argument("--flip", action=argparse.BooleanOptionalAction, default=config["flip"])
+    look.add_argument("--caption", action=argparse.BooleanOptionalAction,
+                      default=config["caption"], help="add the name, set and rarity")
     look.add_argument("--out", metavar="PNG", help="save a preview instead of using the panel")
 
     parser = argparse.ArgumentParser(prog="python -m pokemon_card",
@@ -99,7 +102,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    config = {"dither": "floyd", "orientation": "portrait", "flip": False}
+    config = {"dither": "floyd", "orientation": "portrait", "flip": False, "caption": False}
     config |= tomllib.loads((ROOT / "deck.toml").read_text())
     args = _parser(config).parse_args(argv)
     try:
