@@ -20,9 +20,9 @@ def only(entries: list[str], games: list[str]) -> list[str]:
     return kept
 
 
-def expand(entries: list[str]) -> list[str]:
+def expand(entries: list[str], kinds: dict[str, tuple[str, ...]] | None = None) -> list[str]:
     """Turn the entries into full card ids, in order and without repeats."""
-    refs = list(dict.fromkeys(ref for entry in entries for ref in catalog.expand(entry)))
+    refs = list(dict.fromkeys(ref for entry in entries for ref in catalog.expand(entry, kinds)))
     if not refs:
         raise ValueError("there are no cards to show; add some with the add command")
     return refs

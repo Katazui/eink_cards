@@ -1,6 +1,6 @@
 """Lay a card out on a panel-sized canvas and dither it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
@@ -107,7 +107,10 @@ def canvas_size(panel: Panel, orientation: str) -> tuple[int, int]:
 
 
 def render(card: Image.Image, lines: list[str], panel: Panel, look: Look | None = None,
-           flip: bool = False) -> Frame:
+           flip: bool = False, unaltered: bool = False) -> Frame:
+    """`unaltered` shows the whole card in its own shape, without enhancing it."""
     look = look or panel.look
+    if unaltered:
+        look = replace(look, fit="whole")
     canvas = compose(card, lines, canvas_size(panel, look.orientation), look.fit, look.background)
-    return to_frame(enhance(canvas, panel), panel, look.dither, flip)
+    return to_frame(canvas if unaltered else enhance(canvas, panel), panel, look.dither, flip)

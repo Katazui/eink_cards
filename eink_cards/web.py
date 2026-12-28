@@ -16,6 +16,10 @@ LIST_DAYS = 7  # how long card lists are reused before checking for new cards
 class CatalogError(Exception):
     """A card could not be found or downloaded."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the HTTP status, if the service answered
+
 
 def download(url: str, tries: int = 3) -> bytes:
     # Some services (Scryfall, for one) refuse requests without these headers.
@@ -27,7 +31,7 @@ def download(url: str, tries: int = 3) -> bytes:
                 return response.read()
         except urllib.error.HTTPError as error:
             if error.code < 500 or attempt == tries:
-                raise CatalogError(f"{url} returned HTTP {error.code}") from error
+                raise CatalogError(f"{url} returned HTTP {error.code}", error.code) from error
         except OSError as error:
             if attempt == tries:
                 raise CatalogError(f"could not reach {url}: {error}") from error

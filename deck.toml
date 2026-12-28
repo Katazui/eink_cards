@@ -8,6 +8,13 @@ panel = "epd3in7"
 # `eink_cards games onepiece`, or `eink_cards games all`.
 games = ["pokemon", "onepiece"]
 
+# Which types of card, such as `eink_cards kinds pokemon pokemon supporter`. Cards
+# in the list below are shown whatever their type.
+# pokemon_kinds = ["pokemon"]
+# onepiece_kinds = ["leader", "character"]
+# magic_kinds = ["creature", "planeswalker"]
+# yugioh_kinds = ["monster"]
+
 # "all" shows every card of those games, "list" only the cards below
 source = "all"
 
@@ -16,7 +23,7 @@ source = "all"
 shuffle = true
 
 # Minutes between cards in a slideshow, at least 3
-minutes = 10
+minutes = 3
 
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.

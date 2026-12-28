@@ -38,6 +38,8 @@ EXAMPLES = """examples:
   eink_cards shuffle off             show cards in order
   eink_cards settings source list    only show your list
   eink_cards games onepiece          only show One Piece
+  eink_cards kinds                   types of card shown, such as characters or items
+  eink_cards kinds pokemon all       show every type of Pokemon card
 
 Use "eink_cards COMMAND --help" for a command's options.
 """
@@ -103,18 +105,23 @@ def _output(frame: Frame, out: str | None) -> None:
         show(frame)
 
 
-def _draw(image: Image.Image, lines: list[str], args, config: dict) -> None:
+def _draw(image: Image.Image, lines: list[str], args, config: dict,
+          unaltered: bool = False) -> None:
     frame = render(image, lines if args.caption else [], get_panel(args.panel),
-                   _look(args, config), args.flip)
+                   _look(args, config), args.flip, unaltered)
     _output(frame, args.out)
 
 
-def _show_card(ref: str, args, config: dict) -> None:
+def _show_card(ref: str, args, config: dict) -> bool:
+    """Draw a card. False if it turns out to be a kind that is not shown."""
     card = catalog.get_card(ref)
+    if not catalog.is_wanted(ref, card, settings.kinds(config)):
+        return False
     print(f"{card.name} ({card.ref})", flush=True)
-    _draw(catalog.get_image(card), card.lines(), args, config)
+    _draw(catalog.get_image(card), card.lines(), args, config, GAMES[card.game].unaltered)
     if not args.out:
         _remember(_state() | {"current": card.ref})
+    return True
 
 
 def _games(args, config: dict) -> list[str]:
@@ -125,10 +132,11 @@ def _cards(args, config: dict) -> list[str]:
     """The cards `next` and `slideshow` go through."""
     entries = getattr(args, "cards", None)
     if entries and not args.game:
-        return deck.expand(entries)  # asked for by name, so show them whatever the game
+        # Asked for by name, so show them whatever the game.
+        return deck.expand(entries, settings.kinds(config))
     source = args.source or config["source"]
     entries = entries or (["all"] if source == "all" else config["cards"])
-    return deck.expand(deck.only(entries, _games(args, config)))
+    return deck.expand(deck.only(entries, _games(args, config)), settings.kinds(config))
 
 
 @contextmanager
@@ -154,7 +162,8 @@ def _slideshow(args, config: dict) -> None:
         # Shuffle again for every round.
         for ref in _shuffled(cards, ref)[1] if args.shuffle else cards:
             try:
-                _show_card(ref, args, config)
+                if not _show_card(ref, args, config):
+                    continue
             except CatalogError as error:
                 # One missing card or a network drop should not end the show.
                 print(f"Skipped {ref}: {error}", file=sys.stderr)
@@ -163,9 +172,9 @@ def _slideshow(args, config: dict) -> None:
             time.sleep(args.minutes * 60)
 
 
-def _list_sets(args) -> None:
+def _list_sets(args, games: list[str]) -> None:
     wanted = " ".join(args.name).lower()
-    for game in [GAMES[args.game]] if args.game else GAMES.values():
+    for game in (GAMES[name] for name in games):
         try:
             for item in game.sets():
                 if wanted in item.name.lower():
@@ -260,6 +269,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     commands.add_parser("cards", help="see your list")
     less = commands.add_parser("remove", help="remove a card from your list")
     less.add_argument("card", nargs="+", help="its number in the list, id or name")
+    kinds = commands.add_parser("kinds", help="choose types of card, such as items or characters")
+    kinds.add_argument("game", nargs="?", choices=GAMES, help="leave out to see every game")
+    kinds.add_argument("value", nargs="*", metavar="KIND", help="types to show, all, or default")
     values = commands.add_parser("settings", help="see or change settings")
     values.add_argument("name", nargs="?", choices=settings.ABOUT, metavar="SETTING",
                         help=", ".join(settings.ABOUT))
@@ -288,6 +300,15 @@ def _run(args, config: dict) -> None:
         for game in GAMES.values():
             state = "shown" if game.name in config["games"] else "hidden"
             print(f"{game.name:12} {state:8} {game.title}")
+    elif args.command == "kinds" and args.value:
+        _change(f"{args.game}_kinds", args.value)
+    elif args.command == "kinds":
+        for game in [GAMES[args.game]] if args.game else GAMES.values():
+            print(f"{game.title}:")
+            for kind in game.kinds:
+                state = "shown" if kind in config[f"{game.name}_kinds"] else "hidden"
+                print(f"  {kind:14} {state}")
+        print("\nChoose with: eink_cards kinds pokemon pokemon supporter   (or all, or default)")
     elif args.command == "autostart":
         _autostart(args.value)
     elif args.command in SWITCHES:
@@ -300,16 +321,20 @@ def _run(args, config: dict) -> None:
         print("\nChange one with: eink_cards settings NAME VALUE")
     elif args.command == "search":
         for entry, name, set_name in pick.find(" ".join(args.name),
-                                               [args.game] if args.game else list(GAMES)):
+                                               [args.game] if args.game else config["games"]):
             print(f"{entry:26} {name}, {set_name}")
     elif args.command == "sets":
-        _list_sets(args)
+        _list_sets(args, _games(args, config))
     elif args.command == "cards":
         _list_cards(config)
     elif args.command == "add":
         for entry in pick.several(args.entries, config["games"]):
             name = deck.add(settings.DECK, entry)
             print(f"Added {name} ({entry})" if name else f"{entry} is already in your list")
+            game = entry.partition(":")[0]
+            if game in GAMES and game not in config["games"]:
+                print(f"{GAMES[game].title} is hidden. Show it too with: eink_cards games "
+                      f"{' '.join(config['games'])} {game}")
         if config["source"] == "all":
             print("Every card is being shown. For only your list: eink_cards settings source list")
         else:
@@ -332,7 +357,10 @@ def _run(args, config: dict) -> None:
             raise ValueError("no card has been shown yet; try: eink_cards next")
         _show_card(current, args, config)
     elif args.command == "next":
-        _show_card(_next_card(_cards(args, config), args.shuffle), args, config)
+        cards = _cards(args, config)
+        for _ in range(100):
+            if _show_card(_next_card(cards, args.shuffle), args, config):
+                break
     elif args.command == "slideshow":
         with _only_slideshow():
             _slideshow(args, config)

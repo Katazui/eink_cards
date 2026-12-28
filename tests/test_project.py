@@ -14,7 +14,7 @@ from PIL import Image
 from eink_cards import __main__ as cli
 from eink_cards import catalog, deck, display, pick, service, settings, web as net
 from eink_cards.dither import dither
-from eink_cards.games import GAMES, pokemon
+from eink_cards.games import GAMES, SHOWN, magic, pokemon
 from eink_cards.panels import CHOICES, PANELS, WHITE, Look
 from eink_cards.render import compose, render, to_frame
 from eink_cards.sample import LINES, sample_card
@@ -317,9 +317,9 @@ LIST = (b'[{"id":"a-1","name":"One","image":"x"},{"id":"a-2","name":"Two"},'
         b'{"id":"a-3","name":"Three","image":"x"}]')
 
 
-def _op(name, file, set_id="OP-01"):
+def _op(name, file, set_id="OP-01", kind="Character"):
     return {"card_name": name, "card_set_id": "OP01-001", "set_id": set_id, "set_name": "Test",
-            "rarity": "SR", "card_image": file and f"https://img/{file}"}
+            "rarity": "SR", "card_type": kind, "card_image": file and f"https://img/{file}"}
 
 
 ONE_PIECE = {
@@ -328,6 +328,41 @@ ONE_PIECE = {
     "allSTCards": [_op("Boat", "ST01-001.jpg", "ST-01")],
     "allPromos": [_op("Red Hat (Promo)", "OP01-001 promo.jpg", "OP01")],
 }
+
+
+def yugioh_answer(url):
+    if "cardsets" in url:
+        return [{"set_name": "Set One!", "set_code": "S", "num_of_cards": 2}]
+    cards = [{"id": number, "name": name, "type": kind, "card_sets": [{"set_name": "Set One!"}],
+              "card_images": [{"image_url": f"https://img/{number}.jpg"}]}
+             for number, name, kind in ((11, "Test Beast", "Effect Monster"),
+                                        (12, "Test Charm", "Spell Card"))]
+    if "cardset=" in url:
+        return {"data": cards}
+    offset = int(url.rpartition("=")[2])  # one card a page
+    return {"data": cards[offset:offset + 1],
+            "meta": {"rows_remaining": 1 - offset, "next_page_offset": offset + 1}}
+
+
+def magic_answer(url):
+    def card(number, name, kind, **image):
+        return {"set": "tst", "set_name": "Test", "collector_number": number, "name": name,
+                "rarity": "rare", "type_line": kind,
+                **(image or {"image_uris": {"large": f"https://img/{number}.jpg?123"}})}
+
+    beast = card("1", "Test Beast", "Artifact Creature")
+    zap = card("2", "Zap + Zip", "Instant // Creature")
+    double = card("3", "Two // Sides", "Land // Creature",
+                  card_faces=[{"image_uris": {"large": "https://img/3.jpg"}}])
+    if "card-names" in url:
+        return {"data": ["Test Beast", "Zap + Zip"]}
+    if "/cards/search" in url:
+        if "ghost" in url:
+            raise net.CatalogError("no matches", 404)
+        if "page=2" in url:
+            return {"data": [double], "has_more": False}
+        return {"data": [beast, zap], "has_more": True, "next_page": f"{url}&page=2"}
+    return zap if "Zap" in url or url.endswith("/2") else double if url.endswith("/3") else beast
 
 
 @pytest.fixture
@@ -340,8 +375,16 @@ def web(monkeypatch, tmp_path):
         calls.append(url)
         if url.startswith("https://img/"):
             return png.getvalue()
+        if "ygoprodeck" in url:
+            return json.dumps(yugioh_answer(url)).encode()
+        if "scryfall" in url:
+            return json.dumps(magic_answer(url)).encode()
         if "optcgapi" in url:
             return json.dumps(ONE_PIECE[url.rstrip("/").rsplit("/", 1)[1]]).encode()
+        if "category=" in url or "trainerType=" in url:
+            kind = url.rpartition("%3A")[2]
+            return b'[{"id":"a-1","image":"x"}]' if kind == "Pokemon" else (
+                b'[{"id":"a-3","image":"x"}]' if kind in ("Trainer", "Item") else b"[]")
         if url.endswith("/sets"):
             return b'[{"id":"a","name":"Set A","cardCount":{"total":3}}]'
         if "/sets/" in url:
@@ -350,6 +393,7 @@ def web(monkeypatch, tmp_path):
 
     monkeypatch.setattr(net, "CACHE", tmp_path)
     monkeypatch.setattr(net, "download", download)
+    monkeypatch.setattr(magic, "PAUSE", 0)
     return calls
 
 
@@ -380,10 +424,10 @@ def test_bad_card_ids_are_refused(web, bad):
 
 def test_one_piece_cards_get_unique_ids_from_one_set_of_downloads(web):
     game = GAMES["onepiece"]
-    assert game.all_ids() == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"]
+    assert game.all_ids(game.kinds) == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"]
     assert game.search("red") == [
         ("OP01-001", "Red Hat", "Test"), ("OP01-001_promo", "Red Hat (Promo)", "Test")]
-    assert game.set_ids("prb-01") == ["OP01-001"]  # a reprint belongs to both sets
+    assert game.set_ids("prb-01", game.kinds) == ["OP01-001"]  # a reprint belongs to both sets
     assert {item.id: item.count for item in game.sets()} == {
         "OP-01": 2, "PRB-01": 1, "ST-01": 1, "PROMO": 1}
     card = catalog.get_card("onepiece:op01-001")
@@ -401,29 +445,110 @@ def test_one_piece_works_without_the_promo_list(web, monkeypatch):
         return good(url)
 
     monkeypatch.setattr(net, "download", download)
-    assert GAMES["onepiece"].all_ids() == ["OP01-001", "OP01-002", "ST01-001"]
+    assert GAMES["onepiece"].all_ids(("character",)) == ["OP01-001", "OP01-002", "ST01-001"]
 
 
 def test_entries_for_every_game_expand_without_repeats(web):
     assert deck.expand(["a-3", "pokemon:set:a", "set:a", "onepiece:ST01-001"]) == [
         "pokemon:a-3", "pokemon:a-1", "onepiece:ST01-001"]
     everything = deck.expand(["all"])
-    assert len(everything) == 6 and {ref.split(":")[0] for ref in everything} == set(GAMES)
+    assert len(everything) == 10 and {ref.split(":")[0] for ref in everything} == set(GAMES)
     with pytest.raises(ValueError):
         deck.expand([])
 
 
+def test_kinds_limit_sets_and_games_but_not_single_cards(web, monkeypatch):
+    monkeypatch.setitem(ONE_PIECE, "allSTCards", [_op("Boat", "ST01-001.jpg", "ST-01", "Stage")])
+    kinds = {name: game.default_kinds for name, game in GAMES.items()}
+    assert deck.expand(["set:a", "a-3"], kinds) == ["pokemon:a-1", "pokemon:a-3"]
+    assert deck.expand(["pokemon:all"], kinds) == ["pokemon:a-1"]
+    assert "onepiece:ST01-001" not in deck.expand(["onepiece:all"], kinds)
+    assert deck.expand(["onepiece:set:ST-01"]) == ["onepiece:ST01-001"]
+    items = {"pokemon": ("item",), "yugioh": ("spell",), "magic": ("land",)}
+    assert deck.expand(["pokemon:all", "yugioh:all", "yugioh:set:set-one", "magic:set:tst"],
+                       items) == ["pokemon:a-3", "yugioh:12", "magic:tst-3"]
+
+
+def test_every_game_has_sensible_kinds():
+    for game in GAMES.values():
+        assert game.default_kinds and set(game.default_kinds) < set(game.kinds)
+
+
+def test_yugioh_reads_every_page_once(web):
+    game = GAMES["yugioh"]
+    assert game.search("test") == [("11", "Test Beast", "Set One!"), ("12", "Test Charm", "Set One!")]
+    card = catalog.get_card("yugioh:12")
+    assert (card.name, card.kind) == ("Test Charm", "spell")
+    assert len(web) == 2
+    assert catalog.get_image(card).size == (600, 825)
+    with pytest.raises(net.CatalogError):
+        game.card("99")
+
+
+def test_magic_names_sides_and_kinds(web):
+    game = GAMES["magic"]
+    assert [item[0] for item in game.search("test")] == ["tst-1", "tst-2", "tst-3"]
+    assert game.search("ghost") == []
+    assert game.all_ids(("creature",)) == ["name=Test+Beast", "name=Zap+%2B+Zip"]
+    beast, zap = (catalog.get_card(f"magic:{card_id}") for card_id in game.all_ids(("creature",)))
+    assert (beast.id, beast.kind, zap.id, zap.kind) == ("tst-1", "creature", "tst-2", "instant")
+    kinds = {"magic": ("creature",)}
+    assert catalog.is_wanted("magic:name=Test+Beast", beast, kinds)
+    assert not catalog.is_wanted("magic:name=Zap+%2B+Zip", zap, kinds)
+    assert catalog.is_wanted("magic:tst-2", zap, kinds)  # asked for by itself
+    assert catalog.get_card("magic:tst-3").image_url == "https://img/3.jpg"
+    assert catalog.get_image(beast).size == (600, 825)
+    assert (net.CACHE / "magic" / "images" / "tst-1.jpg").exists()
+
+
+def test_next_passes_over_magic_cards_of_other_kinds(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["games", "magic"]) == 0
+    capsys.readouterr()
+    for _ in range(2):
+        assert cli.main(["next", "--no-shuffle"]) == 0
+    assert capsys.readouterr().out == "Test Beast (magic:tst-1)\n" * 2
+
+
+def test_unaltered_cards_keep_their_shape_and_tones():
+    panel = PANELS["epd3in7"]
+    gray = Image.new("RGB", (600, 825), (0x55,) * 3)
+    gray.paste((0xAA,) * 3, (0, 400, 600, 825))
+    frame = render(gray, [], panel, Look(fit="stretch"), unaltered=True).preview().convert("L")
+    assert [frame.getpixel((140, y)) for y in (5, 100, 380, 475)] == [0xFF, 0x55, 0xAA, 0xFF]
+
+
+def test_kinds_command(deck_file, capsys):
+    assert cli.main(["kinds", "pokemon", "item", "supporter"]) == 0
+    assert settings.load()["pokemon_kinds"] == ["supporter", "item"]
+    assert cli.main(["kinds", "onepiece", "all"]) == 0
+    assert settings.load()["onepiece_kinds"] == list(GAMES["onepiece"].kinds)
+    capsys.readouterr()
+    assert cli.main(["kinds", "pokemon"]) == 0
+    assert re.search(r"item +shown", capsys.readouterr().out)
+    assert cli.main(["kinds", "pokemon", "default"]) == 0
+    assert settings.load()["pokemon_kinds"] == ["pokemon"]
+    before = deck_file.read_text()
+    assert cli.main(["kinds", "pokemon", "dragon"]) == 1
+    assert deck_file.read_text() == before
+
+
+def test_adding_from_a_hidden_game_says_so(deck_file, capsys):
+    assert cli.main(["add", "yugioh:11"]) == 0
+    assert "eink_cards games pokemon onepiece yugioh" in capsys.readouterr().out
+
+
 def test_old_card_list_is_used_when_offline(web, monkeypatch, tmp_path):
-    GAMES["pokemon"].all_ids()
+    GAMES["pokemon"].all_ids(GAMES["pokemon"].kinds)
     os.utime(tmp_path / "pokemon" / "lists" / "cards.json", (0, 0))
 
     def offline(url):
         raise net.CatalogError("offline")
 
     monkeypatch.setattr(net, "download", offline)
-    assert GAMES["pokemon"].all_ids() == ["a-1", "a-3"]
+    assert GAMES["pokemon"].all_ids(GAMES["pokemon"].kinds) == ["a-1", "a-3"]
     with pytest.raises(net.CatalogError):
-        GAMES["pokemon"].set_ids("a")
+        GAMES["pokemon"].set_ids("a", GAMES["pokemon"].kinds)
 
 
 def test_search_covers_every_game_even_if_one_is_down(web, monkeypatch, capsys):
@@ -477,6 +602,7 @@ def test_games_command_saves_the_choice(web, monkeypatch, tmp_path, capsys):
     assert settings.load()["cards"] == tomllib.loads(before)["cards"]
     assert cli.main(["games", "all"]) == 0
     assert settings.load()["games"] == list(GAMES)
+    assert SHOWN == ("pokemon", "onepiece")
     path.write_text('games = ["chess"]\npanel = "epd3in7"\ncards = []\n')
     assert cli.main(["games"]) == 1
     path.write_text('panel = "epd3in7"\ncards = []\n')  # an older file without the setting
@@ -627,20 +753,20 @@ def test_defaults_are_every_card_shuffled_stretched_and_upside_down(deck_file, m
     monkeypatch.setattr(cli.catalog, "get_card",
                         lambda ref, real=catalog.get_card: seen.append(ref) or real("onepiece:OP01-001"))
     assert cli.main(["slideshow"]) == 130
-    everything = deck.expand(["all"])
-    assert len(everything) == 6
-    assert sorted(seen[:6]) == sorted(seen[6:12]) == sorted(everything)  # two full rounds
+    everything = ["pokemon:a-1", *(f"onepiece:{card_id}" for card_id in (
+        "OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"))]  # no trainers, no other games
+    assert sorted(seen[:5]) == sorted(seen[5:10]) == sorted(everything)  # two full rounds
     assert waits == [600] * 12 and all(frame.flipped for frame in frames)
     assert settings.look_for(PANELS["epd3in7"], settings.load()).fit == "stretch"
 
 
 def test_source_list_shows_only_the_list(deck_file):
     parser = cli._parser(settings.load())
-    assert len(cli._cards(parser.parse_args(["next"]), settings.load())) == 6
+    assert len(cli._cards(parser.parse_args(["next"]), settings.load())) == 5
     assert cli.main(["settings", "source", "list"]) == 0
     config = settings.load()
     assert cli._cards(parser.parse_args(["next"]), config)[0] == "pokemon:base1-4"
-    assert len(cli._cards(parser.parse_args(["slideshow", "--all"]), config)) == 6
+    assert len(cli._cards(parser.parse_args(["slideshow", "--all"]), config)) == 5
 
 
 def test_only_one_slideshow_runs(deck_file, capsys):

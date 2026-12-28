@@ -8,12 +8,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import deck
-from .games import GAMES
+from .games import GAMES, SHOWN
 from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
-DEFAULTS = {"games": list(GAMES), "source": "all", "shuffle": True, "minutes": 10, "flip": True,
-            "caption": False}
+DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "minutes": 10, "flip": True,
+            "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
+                                 for game in GAMES.values()}
 ABOUT = {
     "panel": "the connected e-ink panel",
     "games": "games to show",
@@ -26,7 +27,7 @@ ABOUT = {
     "background": "colour around a whole card",
     "dither": "how shades are made",
     "orientation": "which way up the panel is",
-}
+} | {f"{game.name}_kinds": f"types of {game.title} card to show" for game in GAMES.values()}
 
 
 def load() -> dict:
@@ -35,13 +36,24 @@ def load() -> dict:
         raise ValueError(f"games in deck.toml must be some of {', '.join(GAMES)}")
     if config["source"] not in ("all", "list"):
         raise ValueError("source in deck.toml must be all or list")
+    for game in GAMES.values():
+        chosen = config[f"{game.name}_kinds"]
+        if not chosen or any(kind not in game.kinds for kind in chosen):
+            raise ValueError(f"{game.name}_kinds in deck.toml must be some of {', '.join(game.kinds)}")
     return config
+
+
+def kinds(config: dict) -> dict[str, tuple[str, ...]]:
+    """The kinds of card to show, by game."""
+    return {name: tuple(config[f"{name}_kinds"]) for name in GAMES}
 
 
 def options(name: str) -> str:
     """The allowed values, for people."""
     if name in CHOICES:
         return ", ".join([*CHOICES[name], "default"])
+    if name.endswith("_kinds"):
+        return ", ".join([*GAMES[name.removesuffix("_kinds")].kinds, "all", "default"])
     return {"panel": ", ".join(PANELS), "games": ", ".join([*GAMES, "all"]),
             "minutes": "a number", "source": "all, list"}.get(name, "on, off")
 
@@ -51,6 +63,12 @@ def _parse(name: str, words: list[str], config: dict):
     word = words[0].lower() if len(words) == 1 else ""
     if name == "games" and all(item in (*GAMES, "all") for item in words):
         return [game for game in GAMES if game in words or "all" in words]
+    if name.endswith("_kinds"):
+        game = GAMES[name.removesuffix("_kinds")]
+        if word == "default":
+            return list(game.default_kinds)
+        if all(item in (*game.kinds, "all") for item in words):
+            return [kind for kind in game.kinds if kind in words or "all" in words]
     if name == "source" and word in ("all", "list"):
         return word
     if name == "panel" and words[0] in PANELS and len(words) == 1:
@@ -95,6 +113,8 @@ def table(config: dict) -> list[tuple[str, str, str]]:
     look = asdict(look_for(get_panel(config["panel"]), config, caption=config["caption"]))
     rows = []
     for name, about in ABOUT.items():
+        if name.endswith("_kinds") and name.removesuffix("_kinds") not in config["games"]:
+            continue
         value = config.get(name, look.get(name))
         if isinstance(value, bool):
             value = "on" if value else "off"

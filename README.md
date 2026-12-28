@@ -2,12 +2,14 @@
 
 Shows trading cards on an e-ink display connected to a Raspberry Pi. Built for a Pi 3A+ and Waveshare's 3.7" black/white/gray panel, and ready for other sizes and colour panels.
 
-| Game | Name in commands | Cards and images from |
-|---|---|---|
-| Pokemon | `pokemon` | [TCGdex](https://tcgdex.dev) |
-| One Piece | `onepiece` | [OPTCG API](https://optcgapi.com) |
+| Game | Name in commands | Shown at first | Cards and images from |
+|---|---|---|---|
+| Pokemon | `pokemon` | yes | [TCGdex](https://tcgdex.dev) |
+| One Piece | `onepiece` | yes | [OPTCG API](https://optcgapi.com) |
+| Magic: The Gathering | `magic` | no | [Scryfall](https://scryfall.com) |
+| Yu-Gi-Oh | `yugioh` | no | [YGOPRODeck](https://ygoprodeck.com) |
 
-Both services are free and need no account. [Other games](#add-a-game), such as Magic and Yu-Gi-Oh, can be added with one file each.
+These services are free and need no account. [More games](#add-a-game) can be added with one file each.
 
 ## Set up
 
@@ -76,6 +78,30 @@ eink_cards sets jungle                       # find a set's id
 
 Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
 
+## Choose games and types of card
+
+```bash
+eink_cards games                             # which games are shown
+eink_cards games pokemon onepiece magic      # show these
+eink_cards games all
+
+eink_cards kinds                             # which types of card are shown
+eink_cards kinds pokemon pokemon supporter   # Pokemon and supporters
+eink_cards kinds onepiece all                # every type of One Piece card
+eink_cards kinds onepiece default            # back to the start
+```
+
+| Game | Types | Shown at first |
+|---|---|---|
+| `pokemon` | `pokemon` `supporter` `item` `tool` `stadium` `energy` `other` | `pokemon` |
+| `onepiece` | `leader` `character` `event` `stage` | `leader` `character` |
+| `magic` | `creature` `planeswalker` `battle` `land` `artifact` `enchantment` `instant` `sorcery` `other` | `creature` `planeswalker` |
+| `yugioh` | `monster` `spell` `trap` `other` | `monster` |
+
+Types apply to `next` and `slideshow`. Cards you added to your list one by one are always shown. `other` for Pokemon is mostly trainers from the oldest sets, which have no type.
+
+Magic cards always keep their own shape, whatever `fit` says, because Scryfall asks that its images are not stretched, cropped or sharpened.
+
 ## Settings
 
 ```bash
@@ -127,10 +153,10 @@ You can also set `cooldown`, the least seconds between refreshes, if the maker a
 
 ## Add a game
 
-1. Copy `eink_cards/games/pokemon.py` and fill in the five functions for the new service.
+1. Copy `eink_cards/games/pokemon.py` and fill in the functions described in `eink_cards/games/base.py` for the new service.
 2. List the class in `eink_cards/games/__init__.py`.
 
-Everything else (commands, `deck.toml`, caching and drawing) then works with it. Good sources to start from are [Scryfall](https://scryfall.com/docs/api) for Magic and [YGOPRODeck](https://ygoprodeck.com/api-guide/) for Yu-Gi-Oh. Read their rules on request limits and images first.
+Everything else (commands, settings, caching and drawing) then works with it. Read the service's rules on request limits and images first. If it does not allow images to be altered, set `unaltered = True`.
 
 ## Tools
 

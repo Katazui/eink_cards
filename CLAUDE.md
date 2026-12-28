@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Shows trading cards on an e-ink panel. The target is a Raspberry Pi 3A+ (512 MB RAM, Debian 13, Python 3.13) with a Waveshare 3.7" 4-gray panel. Pokemon and One Piece are supported; other games and panels should each need only one new entry.
+Shows trading cards on an e-ink panel. The target is a Raspberry Pi 3A+ (512 MB RAM, Debian 13, Python 3.13) with a Waveshare 3.7" 4-gray panel. Pokemon and One Piece are shown by default; Magic and Yu-Gi-Oh are supported but hidden (`SHOWN` in `games/__init__.py`). New games and panels should each need only one new entry.
 
 ## Commands
 
@@ -27,6 +27,9 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - **Names typed by people** become entries in `pick.py`, which asks when several cards match. Everything after it works with entries only.
 - **`deck.toml` is edited by commands and by hand.** `deck.py` changes single lines and saves only if the result parses to exactly the intended data, so comments survive. Never rewrite the file whole; it holds the owner's own choices.
 - **Adding a game** means a `Game` subclass listed in `games/__init__.py`. `set_ids` and `all_ids` must leave out cards without images.
+- **Kinds** (types of card) filter sets and whole games, never cards listed one by one. Every `Game` lists its `kinds`; the owner's choice is `<game>_kinds` in `deck.toml`.
+- **Magic** has too many cards to list with their kinds, so `all_ids` returns names (`name=Lightning+Bolt`) and the kind is checked after lookup (`kind_unknown`, `catalog.is_wanted`). Scryfall allows two lookups a second and forbids altering images, hence `PAUSE` and `unaltered`.
+- **Yu-Gi-Oh** lists are read in pages because the full 21 MB does not fit comfortably in the Pi's memory.
 - **One Piece** answers everything from full lists downloaded weekly, because its server is paid for by one person. Its `card_image_id` repeats for different artwork, so ids come from image file names.
 - **The look** (fit, background, dither, orientation) is resolved in `settings.py`, which also lists and checks every setting: command line, then `deck.toml`, then `Panel.look`. New hardware recommendations belong in `Panel.look`, not in code elsewhere.
 - **Ink indexes are the common format.** `dither()` returns indexes into `panel.inks`. Each `Ink` has two colours: `seen` (how it looks; dithering and previews use it) and `code` (what the driver needs). Mixing them up gives wrong colours only on the real panel. `seen` values are estimates, not measurements.
