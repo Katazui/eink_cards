@@ -25,6 +25,7 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - **Ink indexes are the common format.** `dither()` returns indexes into `panel.inks`. Each `Ink` has two colours: `seen` (how it looks; dithering and previews use it) and `code` (what the driver needs). Mixing them up gives wrong colours only on the real panel. `seen` values are estimates, not measurements.
 - **Images go to the driver already dithered**, in native size and in exact `code` colours. Waveshare's colour drivers quantize again, which is harmless only because the colours match exactly.
 - **Waveshare's drivers have inconsistent interfaces.** `Panel.protocol` picks the function in `display.py` that knows the calling style. A new panel usually needs only a `PANELS` entry; check the driver's `init`, `display` and palette first.
+- **Deck entries** can be card ids, `set:ID` or `all`; `deck.py` expands them. Id lists are cached for a week. Images are fetched one at a time as they are shown, not in bulk, to go easy on TCGdex.
 - **Orientation** is applied after dithering, by rotating the indexes.
 
 ## Constraints

@@ -1,5 +1,6 @@
 import importlib
 import io
+import os
 import sys
 import types
 
@@ -7,7 +8,7 @@ import pytest
 from PIL import Image
 
 from pokemon_card import __main__ as cli
-from pokemon_card import catalog, display
+from pokemon_card import catalog, deck, display
 from pokemon_card.dither import METHODS, dither
 from pokemon_card.panels import PANELS, WHITE
 from pokemon_card.render import compose, render, to_frame
@@ -260,6 +261,50 @@ def test_bad_card_ids_are_refused(web, bad):
     with pytest.raises(catalog.CatalogError):
         catalog.get_card(bad)
     assert web == []
+
+
+LIST = b'[{"id":"a-1","image":"x"},{"id":"a-2"},{"id":"a-3","image":"x"}]'
+
+
+def test_deck_entries_expand_without_repeats_or_missing_images(web, monkeypatch):
+    monkeypatch.setattr(catalog, "_download", lambda url: b'{"cards":%s}' % LIST
+                        if "/sets/" in url else LIST)
+    assert deck.expand(["a-3", "set:a", "b-1"]) == ["a-3", "a-1", "b-1"]
+    assert deck.expand(["all"]) == ["a-1", "a-3"]
+    with pytest.raises(ValueError):
+        deck.expand([])
+
+
+def test_old_card_list_is_used_when_offline(web, monkeypatch, tmp_path):
+    monkeypatch.setattr(catalog, "_download", lambda url: LIST)
+    catalog.all_ids()
+    os.utime(tmp_path / "lists" / "all.json", (0, 0))
+
+    def offline(url):
+        raise catalog.CatalogError("offline")
+
+    monkeypatch.setattr(catalog, "_download", offline)
+    assert catalog.all_ids() == ["a-1", "a-3"]
+    with pytest.raises(catalog.CatalogError):
+        catalog.set_ids("a")
+
+
+def test_add_keeps_the_rest_of_the_deck_file(web, tmp_path):
+    path = tmp_path / "deck.toml"
+    path.write_text((cli.ROOT / "deck.toml").read_text())
+    before = path.read_text()
+    assert deck.add(path, "test1-1") == "Sample, Test"
+    assert deck.add(path, "test1-1") is None
+    assert path.read_text().replace('    "test1-1",  # Sample, Test\n', "") == before
+
+
+@pytest.mark.parametrize("text", ['cards = ["a"]\n', 'cards = [\n    "a"\n]\n'])
+def test_add_leaves_a_file_it_cannot_edit_alone(web, tmp_path, text):
+    path = tmp_path / "deck.toml"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        deck.add(path, "test1-1")
+    assert path.read_text() == text
 
 
 def test_next_goes_round_the_deck(web):

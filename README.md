@@ -38,6 +38,18 @@ python -m pokemon_card clear                     # blank the panel before storin
 
 Add `--out card.png` to save a preview instead of using the panel. Choose your cards, panel, dithering and orientation in `deck.toml`. The whole card is shown on its own; set `caption = true` there, or add `--caption`, to include its name, set and rarity.
 
+### Add cards
+
+```bash
+python -m pokemon_card search gengar             # find a card's id
+python -m pokemon_card sets jungle               # find a set's id
+python -m pokemon_card add base1-58              # one card
+python -m pokemon_card add set:base2             # a whole set
+python -m pokemon_card add all                   # every card with an image
+```
+
+These go in `deck.toml`, where you can also edit or remove them. Restart a running slideshow to pick up changes. Images download as each card comes up; the newest 1,000 are kept (about 320 MB, set by `MAX_IMAGES` in `catalog.py`).
+
 ### Fill the screen
 
 A card is wider than the 3.7" panel's shape, so a whole card leaves bands above and below. These settings in `deck.toml` change that, and each also works for one command:

@@ -13,7 +13,9 @@ background = "white"
 # true adds the name, set and rarity in the space beside a whole card
 caption = false
 
-# Card ids from `python -m pokemon_card search NAME`
+# Card ids, "set:base1" for a whole set, or "all" for every card.
+# Easiest is `python -m pokemon_card add base1-58`; find ids with `search NAME`
+# and `sets`.
 cards = [
     "base1-4",   # Charizard
     "base1-2",   # Blastoise

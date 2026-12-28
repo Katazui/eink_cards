@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import catalog, sample
+from . import catalog, deck, sample
 from .catalog import CatalogError
 from .display import DisplayError, show
 from .dither import METHODS
@@ -101,6 +101,11 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     commands.add_parser("clear", parents=[look], help="blank the panel, for storage")
     find = commands.add_parser("search", help="find card ids by name")
     find.add_argument("name")
+    more = commands.add_parser("add", help="add cards to deck.toml")
+    more.add_argument("entries", nargs="+", metavar="CARD",
+                      help="a card id, set:ID for a whole set, or all")
+    sets = commands.add_parser("sets", help="list set ids")
+    sets.add_argument("name", nargs="?", default="", help="only sets whose name contains this")
     commands.add_parser("panels", help="list supported panels")
     return parser
 
@@ -117,6 +122,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "search":
             for card in catalog.search(args.name):
                 print(f"{card['id']:16} {card['name']}")
+        elif args.command == "sets":
+            for item in catalog.sets():
+                if args.name.lower() in item["name"].lower():
+                    print(f"{item['id']:12} {item['cardCount']['total']:4} cards  {item['name']}")
+        elif args.command == "add":
+            for entry in args.entries:
+                name = deck.add(ROOT / "deck.toml", entry)
+                print(f"Added {entry} ({name})" if name else f"{entry} is already in deck.toml")
         elif args.command == "clear":
             panel = get_panel(args.panel)
             blank = Image.new("RGB", canvas_size(panel, args.orientation), "white")
@@ -126,14 +139,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "show":
             _show_card(args.card, args)
         elif args.command == "next":
-            _show_card(_next_card(config["cards"]), args)
+            _show_card(_next_card(deck.expand(config["cards"])), args)
         elif args.command == "slideshow":
-            cards = config["cards"]
+            entries = config["cards"]
             if args.set_id:
-                cards = catalog.set_ids(args.set_id)
+                entries = [f"set:{args.set_id}"]
             elif args.all:
-                cards = catalog.all_ids()
-            _slideshow(cards, args)
+                entries = ["all"]
+            _slideshow(deck.expand(entries), args)
     except (CatalogError, DisplayError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

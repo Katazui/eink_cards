@@ -13,7 +13,8 @@ from PIL import Image
 
 API = "https://api.tcgdex.net/v2/en"
 CACHE = Path(__file__).resolve().parent.parent / "cache"
-MAX_IMAGES = 1000  # about 400 MB; the oldest are deleted beyond this
+LIST_DAYS = 7  # how long card lists are reused before checking for new cards
+MAX_IMAGES = 1000  # about 320 MB; the oldest are deleted beyond this
 
 
 class CatalogError(Exception):
@@ -117,10 +118,27 @@ def search(name: str) -> list[dict]:
     return _with_images(json.loads(_download(f"{API}/cards?{query}")))
 
 
+def sets() -> list[dict]:
+    return json.loads(_download(f"{API}/sets"))
+
+
+def _cached_ids(name: str, url: str, pick) -> list[str]:
+    path = CACHE / "lists" / f"{name}.json"
+    old = path.exists()
+    if not old or time.time() - path.stat().st_mtime > LIST_DAYS * 86400:
+        try:
+            ids = [card["id"] for card in _with_images(pick(json.loads(_download(url))))]
+            _save(path, json.dumps(ids).encode())
+        except CatalogError:
+            if not old:
+                raise  # otherwise an old list is better than none
+    return json.loads(path.read_text())
+
+
 def set_ids(set_id: str) -> list[str]:
-    data = json.loads(_download(f"{API}/sets/{_key(set_id)}"))
-    return [card["id"] for card in _with_images(data["cards"])]
+    key = _key(set_id)
+    return _cached_ids(f"set-{key}", f"{API}/sets/{key}", lambda data: data["cards"])
 
 
 def all_ids() -> list[str]:
-    return [card["id"] for card in _with_images(json.loads(_download(f"{API}/cards")))]
+    return _cached_ids("all", f"{API}/cards", lambda data: data)
