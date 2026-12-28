@@ -59,29 +59,56 @@ def _remember(state: dict) -> None:
     web.save(web.CACHE / STATE, json.dumps(state).encode())
 
 
-def _shuffled(cards: list[str], last: str | None) -> tuple[int, list[str]]:
+def _order(cards: list[str], seed: int, balance: bool) -> list[str]:
+    """One shuffled round. The same seed always gives the same order.
+
+    Balanced, the games take turns. The round lasts until the largest game is
+    done, so smaller games are shuffled again and repeat meanwhile.
+    """
+    mix = random.Random(seed)
+    groups: dict[str, list[str]] = {}
+    for card in cards:
+        groups.setdefault(card.partition(":")[0] if balance else "", []).append(card)
+    names = mix.sample(list(groups), len(groups))
+    longest = max(map(len, groups.values()))
+    columns = []
+    for name in names:
+        column: list[str] = []
+        while len(column) < longest:
+            column += mix.sample(groups[name], len(groups[name]))
+        columns.append(column[:longest])
+    return [card for turn in zip(*columns) for card in turn]
+
+
+def _shuffled(cards: list[str], last: str | None, balance: bool = False) -> tuple[int, list[str]]:
     """A random order that does not begin with the card shown last, and its seed."""
     while True:
         seed = random.randrange(2**32)
-        order = random.Random(seed).sample(cards, len(cards))
+        order = _order(cards, seed, balance)
         if len(cards) == 1 or order[0] != last:
             return seed, order
 
 
-def _next_card(cards: list[str], shuffle: bool = False) -> str:
+def _balanced(args, config: dict) -> bool:
+    """Games take turns only among whole games, not in a list someone chose."""
+    chosen = getattr(args, "cards", None) or (args.source or config["source"]) == "list"
+    return config["balance"] and not chosen
+
+
+def _next_card(cards: list[str], shuffle: bool = False, balance: bool = False) -> str:
     """The card after the last one shown, remembered between runs.
 
-    Shuffled, every card comes up once before any comes up again.
+    Shuffled, every card comes up before a new round begins.
     """
     state = _state()
     if shuffle:
+        same = (state.get("count"), state.get("balance", False)) == (len(cards), balance)
         step, seed = state.get("step", -1) + 1, state.get("seed")
-        if seed is None or step >= len(cards) or state.get("count") != len(cards):
-            step = 0  # a new round, or the list of cards changed
-            seed, order = _shuffled(cards, state.get("last"))
-        else:
-            order = random.Random(seed).sample(cards, len(cards))
-        state |= {"step": step, "seed": seed, "count": len(cards)}
+        order = _order(cards, seed, balance) if same and seed is not None else []
+        if step >= len(order):  # a new round, or the cards or settings changed
+            step = 0
+            seed, order = _shuffled(cards, state.get("last"), balance)
+        state |= {"step": step, "seed": seed, "count": len(cards), "balance": balance}
         card = order[step]
     else:
         state["position"] = (state.get("position", -1) + 1) % len(cards)
@@ -160,7 +187,8 @@ def _slideshow(args, config: dict) -> None:
     ref = None
     while True:
         # Shuffle again for every round.
-        for ref in _shuffled(cards, ref)[1] if args.shuffle else cards:
+        for ref in (_shuffled(cards, ref, _balanced(args, config))[1]
+                    if args.shuffle else cards):
             try:
                 if not _show_card(ref, args, config):
                     continue
@@ -359,7 +387,7 @@ def _run(args, config: dict) -> None:
     elif args.command == "next":
         cards = _cards(args, config)
         for _ in range(100):
-            if _show_card(_next_card(cards, args.shuffle), args, config):
+            if _show_card(_next_card(cards, args.shuffle, _balanced(args, config)), args, config):
                 break
     elif args.command == "slideshow":
         with _only_slideshow():

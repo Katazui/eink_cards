@@ -12,7 +12,8 @@ from .games import GAMES, SHOWN
 from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
-DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "minutes": 10, "flip": True,
+DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True,
+            "minutes": 10, "flip": True,
             "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
@@ -20,6 +21,7 @@ ABOUT = {
     "games": "games to show",
     "source": "every card (all), or only your list (list)",
     "shuffle": "random order",
+    "balance": "games take turns when every card is shuffled",
     "minutes": "time between slideshow cards",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
@@ -75,7 +77,7 @@ def _parse(name: str, words: list[str], config: dict):
         return words[0]
     if name in CHOICES and word in (*CHOICES[name], "default"):
         return None if word == "default" else word
-    if name in ("shuffle", "flip", "caption") and word in ("on", "off"):
+    if name in ("shuffle", "balance", "flip", "caption") and word in ("on", "off"):
         return word == "on"
     if name == "minutes":
         least = get_panel(config["panel"]).cooldown / 60

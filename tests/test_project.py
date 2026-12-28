@@ -623,6 +623,28 @@ def test_shuffle_shows_every_card_once_per_round(web):
     assert cli._next_card(["a"], True) == cli._next_card(["a"], True) == "a"
 
 
+def test_games_take_turns_when_balanced(web):
+    cards = [f"pokemon:{n}" for n in range(9)] + ["onepiece:a", "onepiece:b"]
+    shown = [cli._next_card(cards, True, True) for _ in range(18)]
+    assert set(shown) == set(cards)
+    assert sum(ref.startswith("onepiece") for ref in shown) == 9
+    assert len({ref for ref in shown if ref.startswith("pokemon")}) == 9
+    games = [ref.partition(":")[0] for ref in shown]
+    assert all(one != two for one, two in zip(games, games[1:]))
+    # Turning it off starts a plain round with each card once.
+    assert sorted(cli._next_card(cards, True, False) for _ in cards) == sorted(cards)
+
+
+def test_balance_is_only_for_whole_games(deck_file):
+    config = settings.load()
+    parser = cli._parser(config)
+    assert cli._balanced(parser.parse_args(["next"]), config)
+    for words in (["next", "--list"], ["slideshow", "--cards", "base1-4"]):
+        assert not cli._balanced(parser.parse_args(words), config)
+    assert cli.main(["settings", "balance", "off"]) == 0
+    assert not cli._balanced(parser.parse_args(["next"]), settings.load())
+
+
 def test_shuffle_keeps_the_place_in_the_normal_order(web):
     cards = ["a", "b", "c"]
     assert cli._next_card(cards) == "a"
@@ -755,7 +777,9 @@ def test_defaults_are_every_card_shuffled_stretched_and_upside_down(deck_file, m
     assert cli.main(["slideshow"]) == 130
     everything = ["pokemon:a-1", *(f"onepiece:{card_id}" for card_id in (
         "OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"))]  # no trainers, no other games
-    assert sorted(seen[:5]) == sorted(seen[5:10]) == sorted(everything)  # two full rounds
+    games = [ref.partition(":")[0] for ref in seen]
+    assert all(one != two for one, two in zip(games[:8], games[1:8]))  # the games take turns
+    assert set(seen[:8]) == set(everything)  # one round shows every card
     assert waits == [600] * 12 and all(frame.flipped for frame in frames)
     assert settings.look_for(PANELS["epd3in7"], settings.load()).fit == "stretch"
 

@@ -22,6 +22,10 @@ source = "all"
 # (`eink_cards shuffle on`).
 shuffle = true
 
+# true makes the games take turns when every card is shuffled, so a small game
+# comes up as often as a large one
+balance = true
+
 # Minutes between cards in a slideshow, at least 3
 minutes = 3
 

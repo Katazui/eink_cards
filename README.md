@@ -116,7 +116,8 @@ eink_cards settings fit default              # back to the panel's own look
 | `panel` | the connected panel (see below) |
 | `games` | which games `next` and `slideshow` show, or `all` |
 | `source` | `all` for every card of those games, `list` for only your list |
-| `shuffle` | `on` for random order, each card once before any repeats |
+| `shuffle` | `on` for random order, each card once before any repeats (except with `balance`) |
+| `balance` | `on` makes the games take turns when every card is shuffled; smaller games then repeat sooner |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
 | `caption` | `on` adds the name, set and rarity to a whole card |
