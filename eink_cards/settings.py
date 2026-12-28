@@ -11,7 +11,7 @@ DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 
 
 def load() -> dict:
-    config = {"flip": False, "caption": False, "games": list(GAMES)}
+    config = {"flip": False, "caption": False, "shuffle": False, "games": list(GAMES)}
     config |= tomllib.loads(DECK.read_text())
     unknown = [name for name in config["games"] if name not in GAMES]
     if unknown or not config["games"]:

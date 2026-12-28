@@ -66,17 +66,18 @@ def add(path: Path, entry: str) -> str | None:
     return name
 
 
-def set_games(path: Path, games: list[str]) -> None:
-    """Choose which games `next` and `slideshow` show, keeping the rest of deck.toml."""
+def set_option(path: Path, key: str, value) -> None:
+    """Change one single-line setting in deck.toml, keeping the rest of the file."""
     text = path.read_text()
-    line = f"games = {json.dumps(games)}"
-    updated, found = re.subn(r"^games[ \t]*=[ \t]*\[[^\]\n]*\]", line, text, count=1, flags=re.M)
+    line = f"{key} = {json.dumps(value)}"  # JSON and TOML agree on these simple values
+    updated, found = re.subn(rf"^{key}[ \t]*=[ \t]*(\[[^\]\n]*\]|[^#\n]*[^#\s])", line, text,
+                             count=1, flags=re.M)
     if not found:
         updated = f"{line}\n{text}"
     try:
-        correct = tomllib.loads(updated) == tomllib.loads(text) | {"games": games}
+        correct = tomllib.loads(updated) == tomllib.loads(text) | {key: value}
     except tomllib.TOMLDecodeError:
         correct = False
     if not correct:
-        raise ValueError("could not edit deck.toml safely; write games on a single line")
+        raise ValueError(f"could not edit deck.toml safely; write {key} on a single line")
     web.save(path, updated.encode())

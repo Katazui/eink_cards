@@ -5,6 +5,10 @@ panel = "epd3in7"
 # `eink_cards games onepiece`, or `eink_cards games all`.
 games = ["pokemon", "onepiece"]
 
+# true shows cards in random order, each once before any repeats
+# (`eink_cards shuffle on`).
+shuffle = false
+
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.
 # fit = "stretch"           # whole (nothing cut), crop (cuts the edges), stretch

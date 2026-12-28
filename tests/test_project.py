@@ -468,6 +468,33 @@ def test_next_goes_round_the_deck(web):
     assert [cli._next_card(["a", "b", "c"]) for _ in range(4)] == ["a", "b", "c", "a"]
 
 
+def test_shuffle_shows_every_card_once_per_round(web):
+    cards = list("abcdef")
+    for _ in range(5):
+        assert sorted(cli._next_card(cards, True) for _ in cards) == cards
+    shown = [cli._next_card(["a", "b"], True) for _ in range(30)]
+    assert all(one != two for one, two in zip(shown, shown[1:]))  # also across rounds
+    assert cli._next_card(["a"], True) == cli._next_card(["a"], True) == "a"
+
+
+def test_shuffle_keeps_the_place_in_the_normal_order(web):
+    cards = ["a", "b", "c"]
+    assert cli._next_card(cards) == "a"
+    cli._next_card(cards, True)
+    assert cli._next_card(cards) == "b"
+
+
+def test_shuffle_command_changes_only_that_line(web, monkeypatch, tmp_path):
+    path = tmp_path / "deck.toml"
+    before = settings.DECK.read_text().replace("shuffle = true", "shuffle = false")
+    path.write_text(before)
+    monkeypatch.setattr(settings, "DECK", path)
+    assert cli.main(["shuffle", "on"]) == 0
+    assert path.read_text() == before.replace("shuffle = false", "shuffle = true")
+    assert cli.main(["shuffle", "off"]) == 0
+    assert path.read_text() == before
+
+
 def test_slideshow_refuses_to_refresh_too_fast(web, capsys):
     assert cli.main(["slideshow", "--minutes", "1"]) == 1
     assert "at least 3" in capsys.readouterr().err

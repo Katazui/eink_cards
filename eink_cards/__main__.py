@@ -23,6 +23,7 @@ EXAMPLES = """examples:
   eink_cards add onepiece:set:OP-01       add a whole set to your list
   eink_cards games onepiece               only show One Piece from now on
   eink_cards games all                    show every game again
+  eink_cards shuffle on                   random order from now on
   eink_cards slideshow --minutes 10       keep changing cards
 
 Use "eink_cards COMMAND --help" for a command's options. Your card list and
@@ -30,16 +31,40 @@ settings are in deck.toml.
 """
 
 
-def _next_card(cards: list[str]) -> str:
-    """The card after the last one shown, remembered between runs."""
-    state = web.CACHE / "state.json"
+def _shuffled(cards: list[str], last: str | None) -> tuple[int, list[str]]:
+    """A random order that does not begin with the card shown last, and its seed."""
+    while True:
+        seed = random.randrange(2**32)
+        order = random.Random(seed).sample(cards, len(cards))
+        if len(cards) == 1 or order[0] != last:
+            return seed, order
+
+
+def _next_card(cards: list[str], shuffle: bool = False) -> str:
+    """The card after the last one shown, remembered between runs.
+
+    Shuffled, every card comes up once before any comes up again.
+    """
+    path = web.CACHE / "state.json"
     try:
-        position = json.loads(state.read_text())["position"] + 1
-    except (OSError, ValueError, KeyError):
-        position = 0
-    position %= len(cards)
-    web.save(state, json.dumps({"position": position}).encode())
-    return cards[position]
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    if shuffle:
+        step, seed = state.get("step", -1) + 1, state.get("seed")
+        if seed is None or step >= len(cards) or state.get("count") != len(cards):
+            step = 0  # a new round, or the list of cards changed
+            seed, order = _shuffled(cards, state.get("last"))
+        else:
+            order = random.Random(seed).sample(cards, len(cards))
+        state |= {"step": step, "seed": seed, "count": len(cards)}
+        card = order[step]
+    else:
+        state["position"] = (state.get("position", -1) + 1) % len(cards)
+        card = cards[state["position"]]
+    state["last"] = card
+    web.save(path, json.dumps(state).encode())
+    return card
 
 
 def _look(args, config: dict):
@@ -81,10 +106,10 @@ def _slideshow(args, config: dict) -> None:
     else:
         entries = ["all"] if args.all else args.cards or config["cards"]
         cards = deck.expand(deck.only(entries, _games(args, config)))
-    if args.shuffle:
-        random.shuffle(cards)
+    ref = None
     while True:
-        for ref in cards:
+        # Shuffle again for every round.
+        for ref in _shuffled(cards, ref)[1] if args.shuffle else cards:
             try:
                 _show_card(ref, args, config)
             except CatalogError as error:
@@ -114,6 +139,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     look.add_argument("--caption", action=argparse.BooleanOptionalAction,
                       default=config["caption"], help="add the name, set and rarity")
     look.add_argument("--out", metavar="PNG", help="save a preview instead of using the panel")
+    mix = argparse.ArgumentParser(add_help=False)
+    mix.add_argument("--shuffle", action=argparse.BooleanOptionalAction,
+                     default=config["shuffle"], help="random order, without repeats")
     game = argparse.ArgumentParser(add_help=False)
     game.add_argument("--game", choices=GAMES, help="only this game")
 
@@ -123,10 +151,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     one = commands.add_parser("show", parents=[look], help="show one card")
     one.add_argument("card", help="such as pokemon:base1-4, or 'sample' for the offline test card")
-    commands.add_parser("next", parents=[look, game], help="show the next card in deck.toml")
-    slides = commands.add_parser("slideshow", parents=[look, game], help="keep changing cards")
+    commands.add_parser("next", parents=[look, mix, game], help="show the next card in deck.toml")
+    slides = commands.add_parser("slideshow", parents=[look, mix, game], help="keep changing cards")
     slides.add_argument("--minutes", type=float, default=10)
-    slides.add_argument("--shuffle", action="store_true")
     source = slides.add_mutually_exclusive_group()
     source.add_argument("--cards", nargs="+", metavar="CARD",
                         help="use these instead of deck.toml, such as onepiece:set:OP-01")
@@ -142,6 +169,8 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     games = commands.add_parser("games", help="list games, or choose which ones to show")
     games.add_argument("names", nargs="*", metavar="GAME", choices=[*GAMES, "all", []],
                        help=f"{', '.join(GAMES)} or all; leave out to list them")
+    shuffle = commands.add_parser("shuffle", help="turn shuffle on or off")
+    shuffle.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see it")
     commands.add_parser("panels", help="list supported panels")
     return parser
 
@@ -153,11 +182,16 @@ def _run(args, config: dict) -> None:
     elif args.command == "games":
         if args.names:
             chosen = [name for name in GAMES if name in args.names or "all" in args.names]
-            deck.set_games(settings.DECK, chosen)
+            deck.set_option(settings.DECK, "games", chosen)
             config["games"] = chosen
         for game in GAMES.values():
             state = "shown" if game.name in config["games"] else "hidden"
             print(f"{game.name:12} {state:8} {game.title}")
+    elif args.command == "shuffle":
+        if args.state:
+            config["shuffle"] = args.state == "on"
+            deck.set_option(settings.DECK, "shuffle", config["shuffle"])
+        print(f"Shuffle is {'on' if config['shuffle'] else 'off'}")
     elif args.command == "search":
         for game, (card_id, name) in _each_game(args):
             print(f"{game.name + ':' + card_id:26} {name}")
@@ -179,7 +213,7 @@ def _run(args, config: dict) -> None:
         _show_card(args.card, args, config)
     elif args.command == "next":
         _show_card(_next_card(deck.expand(
-            deck.only(config["cards"], _games(args, config)))), args, config)
+            deck.only(config["cards"], _games(args, config))), args.shuffle), args, config)
     elif args.command == "slideshow":
         _slideshow(args, config)
 

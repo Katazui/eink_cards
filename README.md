@@ -56,6 +56,17 @@ eink_cards games all                         # show every game
 
 This applies to `next` and `slideshow`, and is saved as `games` in `deck.toml`. Your card list is kept, so hidden games come back when you show them again. For one command only, add `--game onepiece`.
 
+## Shuffle
+
+```bash
+eink_cards shuffle on                        # random order from now on
+eink_cards shuffle off                       # back to the order in deck.toml
+eink_cards next --shuffle                    # just this once
+eink_cards slideshow --all --shuffle         # every card of the games you show
+```
+
+It works on any list: your own cards, a set, a game or everything. Each card comes up once before any repeats, and `next` remembers its place between runs.
+
 ## Choose cards
 
 ```bash
