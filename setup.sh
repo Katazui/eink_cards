@@ -1,0 +1,16 @@
+#!/bin/bash
+# Prepare a Raspberry Pi for this project. Safe to run again.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+sudo apt-get update
+sudo apt-get install -y git python3-venv python3-spidev python3-gpiozero python3-lgpio
+sudo raspi-config nonint do_spi 0
+
+# spidev, gpiozero and lgpio come from apt, so the venv must see system packages.
+[ -d .venv ] || python3 -m venv --system-site-packages .venv
+.venv/bin/pip install --quiet 'pillow>=11' pytest
+
+panel=$(.venv/bin/python -c 'import tomllib; print(tomllib.load(open("deck.toml", "rb"))["panel"])')
+.venv/bin/python tools/fetch_driver.py "$panel"
+.venv/bin/python tools/doctor.py

@@ -1,0 +1,14 @@
+# Which panel is connected. `python -m pokemon_card panels` lists the choices.
+panel = "epd3in7"
+# floyd (smooth), atkinson (more contrast), bayer (regular pattern), none
+dither = "floyd"
+# portrait or landscape; flip turns the picture upside down
+orientation = "portrait"
+flip = false
+
+# Card ids from `python -m pokemon_card search NAME`
+cards = [
+    "base1-4",   # Charizard
+    "base1-2",   # Blastoise
+    "base1-15",  # Venusaur
+]

@@ -1,0 +1,10 @@
+[project]
+name = "pokemon-card"
+version = "0.1.0"
+description = "Show Pokemon cards on an e-ink display"
+requires-python = ">=3.11"
+dependencies = ["pillow>=11"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
