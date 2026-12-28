@@ -1,5 +1,6 @@
 import importlib
 import io
+import json
 import os
 import sys
 import types
@@ -7,20 +8,22 @@ import types
 import pytest
 from PIL import Image
 
-from pokemon_card import __main__ as cli
-from pokemon_card import catalog, deck, display
-from pokemon_card.dither import METHODS, dither
-from pokemon_card.panels import PANELS, WHITE
-from pokemon_card.render import compose, render, to_frame
-from pokemon_card.sample import LINES, sample_card
+from eink_cards import __main__ as cli
+from eink_cards import catalog, deck, display, settings, web as net
+from eink_cards.dither import dither
+from eink_cards.games import GAMES, pokemon
+from eink_cards.panels import CHOICES, PANELS, WHITE, Look
+from eink_cards.render import compose, render, to_frame
+from eink_cards.sample import LINES, sample_card
 
 ALL = list(PANELS.values())
+METHODS = CHOICES["dither"]
 
 
 @pytest.mark.parametrize("panel", ALL, ids=lambda p: p.name)
 @pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 def test_frame_has_native_size_and_only_real_inks(panel, orientation):
-    frame = render(sample_card(), LINES, panel, orientation=orientation)
+    frame = render(sample_card(), LINES, panel, Look(orientation=orientation))
     image = frame.for_driver()
     assert image.size == (panel.width, panel.height)
     assert {c for _, c in image.getcolors()} <= {ink.code for ink in panel.inks}
@@ -78,23 +81,40 @@ def test_black_background_stays_solid_and_caption_turns_white():
     panel = PANELS["epd3in7"]
     clear = Image.new("RGBA", (600, 825), (0, 0, 0, 0))  # like a card's see-through corners
     assert compose(clear, [], (280, 480), background="black").getextrema() == ((0, 0),) * 3
-    plain, captioned = (render(sample_card(), lines, panel, background="black").preview()
+    plain, captioned = (render(sample_card(), lines, panel, Look(background="black")).preview()
                         .crop((0, 440, 280, 480)).convert("L").getextrema()
                         for lines in ([], LINES))
     assert plain == (0, 0)
     assert captioned == (0, 255)
 
 
-@pytest.mark.parametrize("option", [{"fit": "zoom"}, {"background": "pink"}])
-def test_wrong_settings_are_reported(option):
-    with pytest.raises(ValueError, match="must be"):
-        compose(sample_card(), [], (280, 480), **option)
+def test_look_order_is_command_line_then_deck_then_panel():
+    panel = PANELS["epd3in7"]
+    assert settings.look_for(panel, {}).fit == "stretch"
+    assert settings.look_for(PANELS["epd7in3e"], {}).fit == "whole"
+    assert settings.look_for(panel, {"fit": "crop"}).fit == "crop"
+    assert settings.look_for(panel, {"fit": "crop"}, {"fit": "whole"}).fit == "whole"
+    # Stretching sideways or over the caption is never what was meant ...
+    assert settings.look_for(panel, {}, {"orientation": "landscape"}).fit == "whole"
+    assert settings.look_for(panel, {}, caption=True).fit == "whole"
+    # ... unless it was asked for.
+    assert settings.look_for(panel, {"fit": "stretch"}, {"orientation": "landscape"}).fit == "stretch"
+    with pytest.raises(ValueError, match="fit must be"):
+        settings.look_for(panel, {"fit": "zoom"})
+
+
+def test_every_panel_recommends_allowed_settings():
+    for panel in ALL:
+        for key, values in CHOICES.items():
+            assert getattr(panel.look, key) in values
+        assert panel.cooldown >= 60
 
 
 @pytest.mark.parametrize("flags, expected", [([], False), (["--caption"], True)])
 def test_caption_is_off_unless_asked_for(tmp_path, flags, expected):
     out = tmp_path / "card.png"
-    assert cli.main(["show", "sample", "--panel", "epd3in7", "--out", str(out), *flags]) == 0
+    assert cli.main(["show", "sample", "--panel", "epd3in7", "--fit", "whole",
+                     "--out", str(out), *flags]) == 0
     below_card = Image.open(out).convert("L").crop((0, 436, 280, 480))
     assert (below_card.getextrema()[0] < 255) == expected
 
@@ -216,10 +236,80 @@ def test_stuck_panel_times_out(monkeypatch):
     assert exits == [1]
 
 
-# --- Catalogue and command line, with the network replaced -----------------
+# --- Cooldown ---------------------------------------------------------------
+
+@pytest.fixture
+def clock(monkeypatch, tmp_path):
+    """A pretend clock and panel, so waiting takes no time."""
+    now = types.SimpleNamespace(time=1_000_000.0, slept=[], drawn=0)
+
+    def sleep(seconds):
+        now.slept.append(seconds)
+        now.time += seconds
+
+    def send(*_):
+        now.drawn += 1
+        now.time += 5
+
+    monkeypatch.setattr(net, "CACHE", tmp_path)
+    monkeypatch.setattr(display, "time", types.SimpleNamespace(time=lambda: now.time, sleep=sleep))
+    monkeypatch.setattr(display, "send", send)
+    monkeypatch.setattr(display, "load_driver", lambda panel: None)
+    monkeypatch.setattr(display, "SPI", tmp_path)
+    return now
+
+
+def test_second_refresh_waits_for_the_cooldown(clock):
+    frame = render(sample_card(), [], PANELS["epd3in7"])
+    display.show(frame)
+    assert clock.slept == []
+    clock.time += 60
+    display.show(frame)
+    assert clock.slept == [120] and clock.drawn == 2
+    clock.time += 180
+    display.show(frame)
+    assert clock.slept == [120]
+
+
+def test_failed_refresh_counts_and_clock_jumps_wait_at_most_once(clock, monkeypatch):
+    frame = render(sample_card(), [], PANELS["epd3in7"])
+
+    def broken(*_):
+        raise display.DisplayError("broken")
+
+    monkeypatch.setattr(display, "send", broken)
+    with pytest.raises(display.DisplayError):
+        display.show(frame)
+    assert display.cooldown_left(PANELS["epd3in7"]) == 180
+    clock.time -= 1_000
+    assert display.cooldown_left(PANELS["epd3in7"]) == 180
+    assert display.cooldown_left(PANELS["epd7in3e"]) == 0
+
+
+def test_two_commands_take_turns(clock):
+    with display._turn(PANELS["epd3in7"]):
+        with open(net.CACHE / "panel.lock") as other, pytest.raises(BlockingIOError):
+            display.fcntl.flock(other, display.fcntl.LOCK_EX | display.fcntl.LOCK_NB)
+
+
+# --- Games, deck and command line, with the network replaced ---------------
 
 CARD = (b'{"id":"test1-1","localId":"1","name":"Sample","rarity":"Common",'
         b'"image":"https://img/test1/1","set":{"name":"Test","cardCount":{"official":9}}}')
+LIST = b'[{"id":"a-1","image":"x"},{"id":"a-2"},{"id":"a-3","image":"x"}]'
+
+
+def _op(name, file, set_id="OP-01"):
+    return {"card_name": name, "card_set_id": "OP01-001", "set_id": set_id, "set_name": "Test",
+            "rarity": "SR", "card_image": file and f"https://img/{file}"}
+
+
+ONE_PIECE = {
+    "allSetCards": [_op("Red Hat", "OP01-001.jpg"), _op("Blue Hat", "OP01-002.jpg"),
+                    _op("No Picture", None), _op("Red Hat", "OP01-001.jpg", "PRB-01")],
+    "allSTCards": [_op("Boat", "ST01-001.jpg", "ST-01")],
+    "allPromos": [_op("Red Hat (Promo)", "OP01-001 promo.jpg", "OP01")],
+}
 
 
 @pytest.fixture
@@ -230,11 +320,16 @@ def web(monkeypatch, tmp_path):
 
     def download(url):
         calls.append(url)
-        return png.getvalue() if url.endswith("high.png") else CARD
+        if url.startswith("https://img/"):
+            return png.getvalue()
+        if "optcgapi" in url:
+            return json.dumps(ONE_PIECE[url.rstrip("/").rsplit("/", 1)[1]]).encode()
+        if "/sets/" in url:
+            return b'{"cards":%s}' % LIST
+        return CARD if "/cards/" in url else LIST
 
-    monkeypatch.setattr(catalog, "CACHE", tmp_path)
-    monkeypatch.setattr(cli, "STATE", tmp_path / "state.json")
-    monkeypatch.setattr(catalog, "_download", download)
+    monkeypatch.setattr(net, "CACHE", tmp_path)
+    monkeypatch.setattr(net, "download", download)
     return calls
 
 
@@ -243,59 +338,94 @@ def test_show_saves_a_preview_and_second_time_uses_the_cache(web, tmp_path):
     for _ in range(2):
         assert cli.main(["show", "test1-1", "--panel", "epd3in7", "--out", str(out)]) == 0
     assert Image.open(out).size == (280, 480)
-    assert web == [f"{catalog.API}/cards/test1-1", "https://img/test1/1/high.png"]
+    assert web == [f"{pokemon.API}/cards/test1-1", "https://img/test1/1/high.png"]
 
 
 def test_damaged_image_is_removed(web, tmp_path):
-    card = catalog.get_card("test1-1")
-    path = tmp_path / "images" / "test1-1.png"
-    path.parent.mkdir()
+    card = catalog.get_card("pokemon:test1-1")
+    path = tmp_path / "pokemon" / "images" / "test1-1.png"
+    path.parent.mkdir(parents=True)
     path.write_bytes(b"not a png")
-    with pytest.raises(catalog.CatalogError):
+    with pytest.raises(net.CatalogError):
         catalog.get_image(card)
     assert catalog.get_image(card).size == (600, 825)
 
 
-@pytest.mark.parametrize("bad", ["../../etc/passwd", "..", "a b", ""])
+@pytest.mark.parametrize("bad", ["../../etc/passwd", "..", "a b", "", "chess:e4", "set:a", "all"])
 def test_bad_card_ids_are_refused(web, bad):
-    with pytest.raises(catalog.CatalogError):
+    with pytest.raises(net.CatalogError):
         catalog.get_card(bad)
     assert web == []
 
 
-LIST = b'[{"id":"a-1","image":"x"},{"id":"a-2"},{"id":"a-3","image":"x"}]'
+def test_one_piece_cards_get_unique_ids_from_one_set_of_downloads(web):
+    game = GAMES["onepiece"]
+    assert game.all_ids() == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"]
+    assert game.search("red") == [("OP01-001", "Red Hat"), ("OP01-001_promo", "Red Hat (Promo)")]
+    assert game.set_ids("prb-01") == ["OP01-001"]  # a reprint belongs to both sets
+    assert {item.id: item.count for item in game.sets()} == {
+        "OP-01": 2, "PRB-01": 1, "ST-01": 1, "PROMO": 1}
+    card = catalog.get_card("onepiece:op01-001")
+    assert card.lines() == ["Red Hat", "Test · OP01-001", "Super Rare"]
+    assert len(web) == 3
+    assert catalog.get_image(card).size == (600, 825)
 
 
-def test_deck_entries_expand_without_repeats_or_missing_images(web, monkeypatch):
-    monkeypatch.setattr(catalog, "_download", lambda url: b'{"cards":%s}' % LIST
-                        if "/sets/" in url else LIST)
-    assert deck.expand(["a-3", "set:a", "b-1"]) == ["a-3", "a-1", "b-1"]
-    assert deck.expand(["all"]) == ["a-1", "a-3"]
+def test_one_piece_works_without_the_promo_list(web, monkeypatch):
+    good = net.download
+
+    def download(url):
+        if "Promo" in url:
+            raise net.CatalogError("gone")
+        return good(url)
+
+    monkeypatch.setattr(net, "download", download)
+    assert GAMES["onepiece"].all_ids() == ["OP01-001", "OP01-002", "ST01-001"]
+
+
+def test_entries_for_every_game_expand_without_repeats(web):
+    assert deck.expand(["a-3", "pokemon:set:a", "set:a", "onepiece:ST01-001"]) == [
+        "pokemon:a-3", "pokemon:a-1", "onepiece:ST01-001"]
+    everything = deck.expand(["all"])
+    assert len(everything) == 6 and {ref.split(":")[0] for ref in everything} == set(GAMES)
     with pytest.raises(ValueError):
         deck.expand([])
 
 
 def test_old_card_list_is_used_when_offline(web, monkeypatch, tmp_path):
-    monkeypatch.setattr(catalog, "_download", lambda url: LIST)
-    catalog.all_ids()
-    os.utime(tmp_path / "lists" / "all.json", (0, 0))
+    GAMES["pokemon"].all_ids()
+    os.utime(tmp_path / "pokemon" / "lists" / "cards.json", (0, 0))
 
     def offline(url):
-        raise catalog.CatalogError("offline")
+        raise net.CatalogError("offline")
 
-    monkeypatch.setattr(catalog, "_download", offline)
-    assert catalog.all_ids() == ["a-1", "a-3"]
-    with pytest.raises(catalog.CatalogError):
-        catalog.set_ids("a")
+    monkeypatch.setattr(net, "download", offline)
+    assert GAMES["pokemon"].all_ids() == ["a-1", "a-3"]
+    with pytest.raises(net.CatalogError):
+        GAMES["pokemon"].set_ids("a")
+
+
+def test_search_covers_every_game_even_if_one_is_down(web, monkeypatch, capsys):
+    good = net.download
+
+    def download(url):
+        if "tcgdex" in url:
+            raise net.CatalogError("down")
+        return good(url)
+
+    monkeypatch.setattr(net, "download", download)
+    assert cli.main(["search", "boat"]) == 0
+    output = capsys.readouterr()
+    assert "onepiece:ST01-001" in output.out and "No Pokemon results" in output.err
 
 
 def test_add_keeps_the_rest_of_the_deck_file(web, tmp_path):
     path = tmp_path / "deck.toml"
-    path.write_text((cli.ROOT / "deck.toml").read_text())
+    path.write_text(settings.DECK.read_text())
     before = path.read_text()
     assert deck.add(path, "test1-1") == "Sample, Test"
-    assert deck.add(path, "test1-1") is None
-    assert path.read_text().replace('    "test1-1",  # Sample, Test\n', "") == before
+    assert deck.add(path, "pokemon:test1-1") is None
+    assert path.read_text().replace('    "pokemon:test1-1",  # Sample, Test\n', "") == before
 
 
 @pytest.mark.parametrize("text", ['cards = ["a"]\n', 'cards = [\n    "a"\n]\n'])

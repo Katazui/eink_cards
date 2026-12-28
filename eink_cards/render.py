@@ -5,11 +5,9 @@ from dataclasses import dataclass
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 from .dither import dither, paint
-from .panels import Panel
+from .panels import Look, Panel
 
 MARGIN = 4
-FITS = ("whole", "crop", "stretch")
-BACKGROUNDS = ("white", "black")
 
 
 @dataclass
@@ -57,10 +55,6 @@ def _caption(canvas: Image.Image, box: tuple[int, int, int, int], lines: list[st
 def compose(card: Image.Image, lines: list[str], size: tuple[int, int], fit: str = "whole",
             background: str = "white") -> Image.Image:
     """Place the card on the canvas. Only a whole card leaves room for a caption."""
-    if fit not in FITS:
-        raise ValueError(f"fit must be one of {', '.join(FITS)}, not {fit!r}")
-    if background not in BACKGROUNDS:
-        raise ValueError(f"background must be white or black, not {background!r}")
     width, height = size
     canvas = Image.new("RGB", size, background)
     if card.mode in ("RGBA", "LA", "P"):
@@ -109,13 +103,11 @@ def to_frame(canvas: Image.Image, panel: Panel, method: str = "floyd",
 
 def canvas_size(panel: Panel, orientation: str) -> tuple[int, int]:
     short, long = sorted((panel.width, panel.height))
-    if orientation not in ("portrait", "landscape"):
-        raise ValueError(f"orientation must be portrait or landscape, not {orientation!r}")
     return (short, long) if orientation == "portrait" else (long, short)
 
 
-def render(card: Image.Image, lines: list[str], panel: Panel, method: str = "floyd",
-           orientation: str = "portrait", flip: bool = False, fit: str = "whole",
-           background: str = "white") -> Frame:
-    canvas = compose(card, lines, canvas_size(panel, orientation), fit, background)
-    return to_frame(enhance(canvas, panel), panel, method, flip)
+def render(card: Image.Image, lines: list[str], panel: Panel, look: Look | None = None,
+           flip: bool = False) -> Frame:
+    look = look or panel.look
+    canvas = compose(card, lines, canvas_size(panel, look.orientation), look.fit, look.background)
+    return to_frame(enhance(canvas, panel), panel, look.dither, flip)

@@ -1,0 +1,75 @@
+"""Downloads and the on-disk cache, shared by every game."""
+
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CACHE = Path(__file__).resolve().parent.parent / "cache"
+LIST_DAYS = 7  # how long card lists are reused before checking for new cards
+
+
+class CatalogError(Exception):
+    """A card could not be found or downloaded."""
+
+
+def download(url: str, tries: int = 3) -> bytes:
+    # Some services (Scryfall, for one) refuse requests without these headers.
+    request = urllib.request.Request(url, headers={"User-Agent": "eink-cards/0.1",
+                                                   "Accept": "*/*"})
+    for attempt in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == tries:
+                raise CatalogError(f"{url} returned HTTP {error.code}") from error
+        except OSError as error:
+            if attempt == tries:
+                raise CatalogError(f"could not reach {url}: {error}") from error
+        time.sleep(2 * attempt)
+    raise AssertionError("unreachable")
+
+
+def download_json(url: str):
+    try:
+        return json.loads(download(url))
+    except ValueError as error:
+        raise CatalogError(f"{url} did not return card data") from error
+
+
+def save(path: Path, data: bytes) -> None:
+    # Rename into place so a power cut cannot leave half a file.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(data)
+    part.replace(path)
+
+
+def safe_name(card_id: str) -> str:
+    """A form of the id that is safe in a file name or URL."""
+    # Some real ids contain characters such as "!" and "?".
+    if not re.fullmatch(r"[^\s/\\]+", card_id) or card_id.startswith("."):
+        raise CatalogError(f"{card_id!r} is not a card id")
+    return urllib.parse.quote(card_id, safe="")
+
+
+def cached(name: str, fetch, days: float | None = LIST_DAYS):
+    """The saved JSON called `name`, or fetch() if missing or too old.
+
+    With days=None it never expires. If refreshing fails, the old copy is used.
+    """
+    path = CACHE / f"{name}.json"
+    old = path.exists()
+    if not old or (days is not None and time.time() - path.stat().st_mtime > days * 86400):
+        try:
+            save(path, json.dumps(fetch()).encode())
+        except CatalogError as error:
+            if not old:
+                raise
+            print(f"Using the saved copy of {name}: {error}", file=sys.stderr)
+    return json.loads(path.read_text())

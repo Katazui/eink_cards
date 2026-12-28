@@ -4,12 +4,30 @@ from dataclasses import dataclass
 
 RGB = tuple[int, int, int]
 
+# The settings that make up a look, and their allowed values.
+CHOICES = {
+    "fit": ("whole", "crop", "stretch"),
+    "background": ("white", "black"),
+    "dither": ("floyd", "atkinson", "bayer", "none"),
+    "orientation": ("portrait", "landscape"),
+}
+
 
 @dataclass(frozen=True)
 class Ink:
     name: str
     code: RGB  # the exact value Waveshare's driver expects for this ink
     seen: RGB  # roughly how the ink looks on the panel; dithering aims at this
+
+
+@dataclass(frozen=True)
+class Look:
+    """How cards look best on a panel. deck.toml and the command line override it."""
+
+    fit: str = "whole"
+    background: str = "white"  # around a whole card
+    dither: str = "floyd"
+    orientation: str = "portrait"
 
 
 @dataclass(frozen=True)
@@ -20,6 +38,8 @@ class Panel:
     height: int
     inks: tuple[Ink, ...]
     protocol: str  # which function in display.py sends the image
+    look: Look = Look()  # the best settings found on real hardware
+    cooldown: int = 180  # least seconds between refreshes; 180 is Waveshare's advice
 
     @property
     def is_gray(self) -> bool:
@@ -44,7 +64,8 @@ ORANGE = Ink("orange", (255, 128, 0), (205, 100, 45))
 PANELS = {
     p.name: p
     for p in (
-        Panel("epd3in7", '3.7" 4 grays', 280, 480, GRAY4, "gray4_3in7"),
+        Panel("epd3in7", '3.7" 4 grays', 280, 480, GRAY4, "gray4_3in7",
+              look=Look(fit="stretch")),
         Panel("epd4in2_V2", '4.2" 4 grays', 400, 300, GRAY4, "gray4"),
         Panel("epd7in5_V2", '7.5" 4 grays', 800, 480, GRAY4, "gray4"),
         Panel("epd7in5b_V2", '7.5" black/white/red', 800, 480, (BLACK, WHITE, RED), "red_layer"),

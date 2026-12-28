@@ -15,9 +15,9 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pokemon_card.display import DisplayError, show  # noqa: E402
-from pokemon_card.panels import PANELS, get_panel  # noqa: E402
-from pokemon_card.render import canvas_size, to_frame  # noqa: E402
+from eink_cards.display import DisplayError, show  # noqa: E402
+from eink_cards.panels import PANELS, get_panel  # noqa: E402
+from eink_cards.render import canvas_size, to_frame  # noqa: E402
 
 
 def pattern(panel) -> Image.Image:

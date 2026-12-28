@@ -1,7 +1,7 @@
 [project]
-name = "pokemon-card"
+name = "eink-cards"
 version = "0.1.0"
-description = "Show Pokemon cards on an e-ink display"
+description = "Show trading cards on an e-ink display"
 requires-python = ">=3.11"
 dependencies = ["pillow>=11"]
 

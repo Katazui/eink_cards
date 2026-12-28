@@ -6,7 +6,7 @@ Every method returns a "P" image whose pixel values are indexes into
 
 from PIL import Image, ImageChops
 
-from .panels import Panel, RGB
+from .panels import CHOICES, Panel, RGB
 
 BAYER_8 = (
     0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
@@ -90,9 +90,6 @@ def _atkinson(image: Image.Image, colours: list[RGB]) -> Image.Image:
     return Image.frombytes("P", image.size, bytes(out))
 
 
-METHODS = ("floyd", "atkinson", "bayer", "none")
-
-
 def dither(image: Image.Image, panel: Panel, method: str = "floyd") -> Image.Image:
     image = image.convert("L").convert("RGB") if panel.is_gray else image.convert("RGB")
     colours = [ink.seen for ink in panel.inks]
@@ -104,4 +101,4 @@ def dither(image: Image.Image, panel: Panel, method: str = "floyd") -> Image.Ima
         return _bayer(image, colours)
     if method == "atkinson":
         return _atkinson(image, colours)
-    raise ValueError(f"unknown dither {method!r}; choose from {', '.join(METHODS)}")
+    raise ValueError(f"unknown dither {method!r}; choose from {', '.join(CHOICES['dither'])}")

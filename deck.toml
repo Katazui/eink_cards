@@ -1,23 +1,26 @@
-# Which panel is connected. `python -m pokemon_card panels` lists the choices.
+# Which panel is connected. `python -m eink_cards panels` lists the choices.
 panel = "epd3in7"
-# floyd (smooth), atkinson (more contrast), bayer (regular pattern), none
-dither = "floyd"
-# portrait or landscape; flip turns the picture upside down
-orientation = "portrait"
+
+# Each panel comes with the look that suits it best (see eink_cards/panels.py).
+# Remove the # from a line below to choose for yourself.
+# fit = "stretch"           # whole (nothing cut), crop (cuts the edges), stretch
+# background = "white"      # white or black, around a whole card
+# dither = "floyd"          # floyd (smooth), atkinson (contrast), bayer (pattern), none
+# orientation = "portrait"  # portrait or landscape
+
+# true turns the picture upside down
 flip = false
-# whole (nothing cut), crop (fills the screen, cuts the edges) or
-# stretch (fills the screen, changes the card's shape)
-fit = "whole"
-# white or black, for the space around a whole card
-background = "white"
-# true adds the name, set and rarity in the space beside a whole card
+# true adds the name, set and rarity beside a whole card
 caption = false
 
-# Card ids, "set:base1" for a whole set, or "all" for every card.
-# Easiest is `python -m pokemon_card add base1-58`; find ids with `search NAME`
+# One card, "onepiece:set:OP-01" for a set, "onepiece:all" for a game, or "all".
+# Easiest is `python -m eink_cards add onepiece:OP01-001`; find ids with `search`
 # and `sets`.
 cards = [
-    "base1-4",   # Charizard
-    "base1-2",   # Blastoise
-    "base1-15",  # Venusaur
+    "pokemon:base1-4",  # Charizard, Base Set
+    "onepiece:OP01-003",  # Monkey.D.Luffy (003), Romance Dawn
+    "pokemon:base1-2",  # Blastoise, Base Set
+    "onepiece:OP01-001",  # Roronoa Zoro (001), Romance Dawn
+    "pokemon:base1-15",  # Venusaur, Base Set
+    "onepiece:OP01-016",  # Nami, Romance Dawn
 ]

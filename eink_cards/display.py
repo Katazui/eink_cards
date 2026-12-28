@@ -1,18 +1,23 @@
 """Send a Frame to a real panel through Waveshare's driver."""
 
+import fcntl
 import importlib
+import json
 import signal
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageChops
 
+from . import web
 from .panels import Panel
 from .render import Frame
 
 VENDOR = Path(__file__).resolve().parent.parent / "vendor"
 TIMEOUT_SECONDS = 120
+SPI = Path("/dev/spidev0.0")
 
 
 class DisplayError(Exception):
@@ -74,12 +79,54 @@ def _time_limit(seconds: int):
         signal.signal(signal.SIGALRM, previous)
 
 
+def _refreshes() -> dict[str, float]:
+    try:
+        return json.loads((web.CACHE / "refreshes.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _note_refresh(panel: Panel) -> None:
+    times = _refreshes() | {panel.name: time.time()}
+    web.save(web.CACHE / "refreshes.json", json.dumps(times).encode())
+
+
+def cooldown_left(panel: Panel) -> float:
+    """Seconds until the panel may refresh again."""
+    since = time.time() - _refreshes().get(panel.name, 0)
+    # The Pi has no clock battery, so the time can jump back; wait in full then.
+    return min(panel.cooldown, max(0, panel.cooldown - since))
+
+
+@contextmanager
+def _turn(panel: Panel):
+    """Wait for other commands using the panel, then for its cooldown."""
+    web.CACHE.mkdir(parents=True, exist_ok=True)
+    with open(web.CACHE / "panel.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another command is using the panel; waiting for it.", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        left = cooldown_left(panel)
+        if left > 0:
+            print(f"Letting the panel rest; drawing in {left:.0f}s (Ctrl+C to cancel).", flush=True)
+            time.sleep(left)
+        _note_refresh(panel)  # also counts if drawing is cut short
+        try:
+            yield
+        finally:
+            _note_refresh(panel)
+
+
 def show(frame: Frame) -> None:
     """Draw the frame, then put the panel to sleep. The picture stays."""
     panel = frame.panel
-    if not Path("/dev/spidev0.0").exists():
+    if not SPI.exists():
         raise DisplayError("SPI is off; run ./setup.sh (or: sudo raspi-config nonint do_spi 0)")
-    send(load_driver(panel), panel, frame.for_driver())
+    driver, image = load_driver(panel), frame.for_driver()
+    with _turn(panel):
+        send(driver, panel, image)
 
 
 def send(driver, panel: Panel, image: Image.Image) -> None:

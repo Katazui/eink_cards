@@ -1,8 +1,13 @@
-# pokemon_card
+# eink_cards
 
-Shows Pokemon cards on an e-ink display connected to a Raspberry Pi. Built for a Pi 3A+ and Waveshare's 3.7" black/white/gray panel, and ready for larger and colour panels.
+Shows trading cards on an e-ink display connected to a Raspberry Pi. Built for a Pi 3A+ and Waveshare's 3.7" black/white/gray panel, and ready for other sizes and colour panels.
 
-Card data and images come from [TCGdex](https://tcgdex.dev), which is free and needs no account. Images are downloaded when a card is first shown and kept in `cache/`.
+| Game | Name in commands | Cards and images from |
+|---|---|---|
+| Pokemon | `pokemon` | [TCGdex](https://tcgdex.dev) |
+| One Piece | `onepiece` | [OPTCG API](https://optcgapi.com) |
+
+Both services are free and need no account. [Other games](#add-a-game), such as Magic and Yu-Gi-Oh, can be added with one file each.
 
 ## Set up
 
@@ -27,49 +32,72 @@ Card data and images come from [TCGdex](https://tcgdex.dev), which is free and n
 
 ```bash
 source .venv/bin/activate
-python -m pokemon_card show base1-4              # one card
-python -m pokemon_card next                      # the next card in deck.toml
-python -m pokemon_card slideshow --minutes 10    # keep going through deck.toml
-python -m pokemon_card slideshow --set base1     # a whole set
-python -m pokemon_card slideshow --all --shuffle # every card with an image
-python -m pokemon_card search pikachu            # find card ids
-python -m pokemon_card clear                     # blank the panel before storing it
+python -m eink_cards show onepiece:OP01-001            # one card
+python -m eink_cards next                              # the next card in deck.toml
+python -m eink_cards slideshow --minutes 10            # keep going through deck.toml
+python -m eink_cards slideshow --game onepiece         # only the One Piece cards in it
+python -m eink_cards slideshow --cards pokemon:set:base1
+python -m eink_cards slideshow --all --shuffle         # every card of every game
+python -m eink_cards clear                             # blank the panel before storing it
 ```
 
-Add `--out card.png` to save a preview instead of using the panel. Choose your cards, panel, dithering and orientation in `deck.toml`. The whole card is shown on its own; set `caption = true` there, or add `--caption`, to include its name, set and rarity.
+Add `--out card.png` to save a preview instead of using the panel.
 
-### Add cards
+The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits and then draws.
+
+## Choose cards
 
 ```bash
-python -m pokemon_card search gengar             # find a card's id
-python -m pokemon_card sets jungle               # find a set's id
-python -m pokemon_card add base1-58              # one card
-python -m pokemon_card add set:base2             # a whole set
-python -m pokemon_card add all                   # every card with an image
+python -m eink_cards search luffy                      # find cards in every game
+python -m eink_cards sets --game onepiece              # list sets
+python -m eink_cards add onepiece:OP01-001             # one card
+python -m eink_cards add pokemon:set:base2             # a whole set
+python -m eink_cards add onepiece:all                  # a whole game
 ```
 
-These go in `deck.toml`, where you can also edit or remove them. Restart a running slideshow to pick up changes. Images download as each card comes up; the newest 1,000 are kept (about 320 MB, set by `MAX_IMAGES` in `catalog.py`).
+These go in `deck.toml`, where you can also edit or remove them. Restart a running slideshow to pick up changes. Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
 
-### Fill the screen
+## Change the look
 
-A card is wider than the 3.7" panel's shape, so a whole card leaves bands above and below. These settings in `deck.toml` change that, and each also works for one command:
+Each panel comes with the look that suits it best. The 3.7" panel stretches cards to fill its screen. To choose for yourself, set these in `deck.toml`, or add them to one command, such as `--fit whole`:
 
 | Setting | Choices |
 |---|---|
-| `fit` / `--fit` | `whole` (nothing cut), `crop` (cuts the edges), `stretch` (changes the shape) |
-| `background` / `--background` | `white` or `black`, around a whole card |
-| `caption` / `--caption` | `true` adds the name, set and rarity to a whole card |
+| `fit` | `whole` (nothing cut), `crop` (cuts the edges), `stretch` (changes the shape) |
+| `background` | `white` or `black`, around a whole card |
+| `dither` | `floyd` (smooth), `atkinson` (more contrast), `bayer` (regular pattern), `none` |
+| `orientation` | `portrait` or `landscape` |
+| `caption` | `true` adds the name, set and rarity to a whole card |
+| `flip` | `true` turns the picture upside down |
 
-To compare them first, run `python tools/compare_fits.py base1-4` and open `out/fits.png`.
+`python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
 
 ## Use another panel
 
 ```bash
-python -m pokemon_card panels                    # supported panels
-python tools/fetch_driver.py epd7in3e            # download its driver
+python -m eink_cards panels                            # supported panels
+python tools/fetch_driver.py epd7in3e                  # download its driver
 ```
 
-Then set `panel` in `deck.toml`. For a panel that is not listed, add it to `pokemon_card/panels.py`. Only the 3.7" panel is the current target; the others are tested against Waveshare's drivers but not on real hardware.
+Then set `panel` in `deck.toml`. Only the 3.7" panel has been used on real hardware. The others are tested against Waveshare's drivers with a simulated connection.
+
+### Share the best look for your panel
+
+If you own a panel, please send in what works best on it. In `eink_cards/panels.py`, add a `look` to its entry:
+
+```python
+Panel("epd3in7", '3.7" 4 grays', 280, 480, GRAY4, "gray4_3in7",
+      look=Look(fit="stretch")),
+```
+
+You can also set `cooldown`, the least seconds between refreshes, if the maker advises something other than 180. If shades or colours look wrong, compare the panel with `tools/test_pattern.py` and correct the `seen` values. A panel that is not listed needs its own entry with its Waveshare driver name, size and inks.
+
+## Add a game
+
+1. Copy `eink_cards/games/pokemon.py` and fill in the five functions for the new service.
+2. List the class in `eink_cards/games/__init__.py`.
+
+Everything else (commands, `deck.toml`, caching and drawing) then works with it. Good sources to start from are [Scryfall](https://scryfall.com/docs/api) for Magic and [YGOPRODeck](https://ygoprodeck.com/api-guide/) for Yu-Gi-Oh. Read their rules on request limits and images first.
 
 ## Tools
 
@@ -81,4 +109,4 @@ Then set `panel` in `deck.toml`. For a panel that is not listed, add it to `poke
 | `tools/compare_fits.py` | Saves whole, cropped and stretched versions side by side |
 | `tools/fetch_driver.py` | Downloads a panel's Waveshare driver |
 
-Pokemon cards and their artwork belong to their owners. This is a personal project, and no card images are included.
+The cards and their artwork belong to their owners. This is an unofficial personal project, and no card images are included.

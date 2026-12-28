@@ -2,11 +2,11 @@
 """Save every fit and background side by side as out/fits.png.
 
     .venv/bin/python tools/compare_fits.py            # the made-up test card
-    .venv/bin/python tools/compare_fits.py base1-4    # a real card
+    .venv/bin/python tools/compare_fits.py onepiece:OP01-001
 """
 
 import sys
-import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -14,14 +14,16 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pokemon_card import catalog, sample  # noqa: E402
-from pokemon_card.panels import get_panel  # noqa: E402
-from pokemon_card.render import render  # noqa: E402
+from eink_cards import catalog, sample, settings  # noqa: E402
+from eink_cards.panels import get_panel  # noqa: E402
+from eink_cards.render import render  # noqa: E402
 
 LOOKS = (("whole", "white"), ("whole", "black"), ("crop", "white"), ("stretch", "white"))
 GAP, LABEL = 16, 34
 
-config = tomllib.loads((ROOT / "deck.toml").read_text())
+config = settings.load()
+panel = get_panel(config["panel"])
+base = settings.look_for(panel, config)
 try:
     card = catalog.get_image(catalog.get_card(sys.argv[1])) if sys.argv[1:] else sample.sample_card()
 except catalog.CatalogError as error:
@@ -30,8 +32,7 @@ except catalog.CatalogError as error:
 (ROOT / "out").mkdir(exist_ok=True)
 shots = []
 for fit, background in LOOKS:
-    shot = render(card, [], get_panel(config["panel"]), config["dither"], config["orientation"],
-                  fit=fit, background=background).preview()
+    shot = render(card, [], panel, replace(base, fit=fit, background=background)).preview()
     name = f"{fit}-{background}" if fit == "whole" else fit
     shot.save(ROOT / "out" / f"fit-{name}.png")
     shots.append((name.replace("-", ", "), shot))
