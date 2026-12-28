@@ -36,8 +36,8 @@ class Game:
     def card(self, card_id: str) -> Card:
         raise NotImplementedError
 
-    def search(self, text: str) -> list[tuple[str, str]]:
-        """(id, name) of the cards whose name contains the text."""
+    def search(self, text: str) -> list[tuple[str, str, str]]:
+        """(id, name, set name) of the cards whose name contains the text."""
         raise NotImplementedError
 
     def sets(self) -> list[CardSet]:

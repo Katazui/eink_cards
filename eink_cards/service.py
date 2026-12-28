@@ -1,0 +1,81 @@
+"""Starts the slideshow with the Pi, as a systemd service of the current user."""
+
+import getpass
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NAME = "eink_cards.service"
+UNIT = Path.home() / ".config" / "systemd" / "user" / NAME
+TEXT = f"""[Unit]
+Description=Trading card slideshow on the e-ink panel
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory={ROOT}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={ROOT}/bin/eink_cards slideshow
+SuccessExitStatus=130
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
+"""
+
+
+class ServiceError(Exception):
+    """The slideshow service could not be changed."""
+
+
+def _run(*command: str) -> tuple[bool, str]:
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, str(error)
+    return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+
+def _systemctl(*words: str) -> tuple[bool, str]:
+    return _run("systemctl", "--user", *words)
+
+
+def _must(*words: str) -> None:
+    worked, output = _systemctl(*words)
+    if not worked:
+        raise ServiceError(f"could not change the slideshow service: {output}")
+
+
+def running() -> bool:
+    return _systemctl("is-active", NAME)[0]
+
+
+def enabled() -> bool:
+    return _systemctl("is-enabled", NAME)[0]
+
+
+def starts_without_login() -> bool:
+    """Whether the Pi runs this user's services before anyone logs in."""
+    user = getpass.getuser()
+    if _run("loginctl", "show-user", user, "-p", "Linger")[1] == "Linger=yes":
+        return True
+    return _run("loginctl", "--no-ask-password", "enable-linger", user)[0]
+
+
+def turn_on() -> None:
+    UNIT.parent.mkdir(parents=True, exist_ok=True)
+    UNIT.write_text(TEXT)
+    _must("daemon-reload")
+    _must("enable", NAME)
+    _must("restart", NAME)
+
+
+def turn_off() -> None:
+    # The file stays, so setup.sh can tell that this was a choice.
+    if UNIT.exists():
+        _must("disable", "--now", NAME)
+
+
+def apply_changes() -> bool:
+    """Restart a running slideshow so it uses the new settings."""
+    return running() and _systemctl("restart", NAME)[0]

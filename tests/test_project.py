@@ -2,6 +2,8 @@ import importlib
 import io
 import json
 import os
+import re
+import signal
 import sys
 import tomllib
 import types
@@ -10,7 +12,7 @@ import pytest
 from PIL import Image
 
 from eink_cards import __main__ as cli
-from eink_cards import catalog, deck, display, settings, web as net
+from eink_cards import catalog, deck, display, pick, service, settings, web as net
 from eink_cards.dither import dither
 from eink_cards.games import GAMES, pokemon
 from eink_cards.panels import CHOICES, PANELS, WHITE, Look
@@ -128,6 +130,20 @@ def test_flip_turns_the_picture_but_not_the_preview():
     assert normal.for_driver().getpixel((5, 5)) == (0, 0, 0)
     assert flipped.for_driver().getpixel((274, 474)) == (0, 0, 0)
     assert normal.preview().tobytes() == flipped.preview().tobytes()
+
+
+@pytest.fixture(autouse=True)
+def system(monkeypatch, tmp_path):
+    """Tests must never touch the real slideshow service."""
+    calls = []
+
+    def run(*command):
+        calls.append(" ".join(command))
+        return True, "Linger=yes"
+
+    monkeypatch.setattr(service, "_run", run)
+    monkeypatch.setattr(service, "UNIT", tmp_path / "unit" / service.NAME)
+    return calls
 
 
 # --- Waveshare's real drivers, run against a pretend SPI bus ---------------
@@ -297,7 +313,8 @@ def test_two_commands_take_turns(clock):
 
 CARD = (b'{"id":"test1-1","localId":"1","name":"Sample","rarity":"Common",'
         b'"image":"https://img/test1/1","set":{"name":"Test","cardCount":{"official":9}}}')
-LIST = b'[{"id":"a-1","image":"x"},{"id":"a-2"},{"id":"a-3","image":"x"}]'
+LIST = (b'[{"id":"a-1","name":"One","image":"x"},{"id":"a-2","name":"Two"},'
+        b'{"id":"a-3","name":"Three","image":"x"}]')
 
 
 def _op(name, file, set_id="OP-01"):
@@ -325,6 +342,8 @@ def web(monkeypatch, tmp_path):
             return png.getvalue()
         if "optcgapi" in url:
             return json.dumps(ONE_PIECE[url.rstrip("/").rsplit("/", 1)[1]]).encode()
+        if url.endswith("/sets"):
+            return b'[{"id":"a","name":"Set A","cardCount":{"total":3}}]'
         if "/sets/" in url:
             return b'{"cards":%s}' % LIST
         return CARD if "/cards/" in url else LIST
@@ -362,7 +381,8 @@ def test_bad_card_ids_are_refused(web, bad):
 def test_one_piece_cards_get_unique_ids_from_one_set_of_downloads(web):
     game = GAMES["onepiece"]
     assert game.all_ids() == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"]
-    assert game.search("red") == [("OP01-001", "Red Hat"), ("OP01-001_promo", "Red Hat (Promo)")]
+    assert game.search("red") == [
+        ("OP01-001", "Red Hat", "Test"), ("OP01-001_promo", "Red Hat (Promo)", "Test")]
     assert game.set_ids("prb-01") == ["OP01-001"]  # a reprint belongs to both sets
     assert {item.id: item.count for item in game.sets()} == {
         "OP-01": 2, "PRB-01": 1, "ST-01": 1, "PROMO": 1}
@@ -417,7 +437,7 @@ def test_search_covers_every_game_even_if_one_is_down(web, monkeypatch, capsys):
     monkeypatch.setattr(net, "download", download)
     assert cli.main(["search", "boat"]) == 0
     output = capsys.readouterr()
-    assert "onepiece:ST01-001" in output.out and "No Pokemon results" in output.err
+    assert "onepiece:ST01-001" in output.out and "no Pokemon results" in output.err
 
 
 def test_add_keeps_the_rest_of_the_deck_file(web, tmp_path):
@@ -442,7 +462,7 @@ def test_only_chosen_games_are_shown():
     entries = ["base1-4", "onepiece:set:OP-01", "all"]
     assert deck.only(entries, ["onepiece"]) == ["onepiece:set:OP-01", "onepiece:all"]
     assert deck.only(entries, list(GAMES))[:2] == entries[:2]
-    with pytest.raises(ValueError, match="eink_cards add onepiece:all"):
+    with pytest.raises(ValueError, match="eink_cards add onepiece"):
         deck.only(["base1-4"], ["onepiece"])
 
 
@@ -493,6 +513,163 @@ def test_shuffle_command_changes_only_that_line(web, monkeypatch, tmp_path):
     assert path.read_text() == before.replace("shuffle = false", "shuffle = true")
     assert cli.main(["shuffle", "off"]) == 0
     assert path.read_text() == before
+
+
+DECK_TEXT = """panel = "epd3in7"
+flip = false  # keep this comment
+# fit = "stretch"  # whole, crop, stretch
+cards = [
+    "base1-4",  # Charizard, Base Set
+    "onepiece:OP01-003",  # Monkey.D.Luffy (003), Romance Dawn
+    "onepiece:OP01-016",  # Nami, Romance Dawn
+]
+"""
+
+
+@pytest.fixture
+def deck_file(web, monkeypatch, tmp_path):
+    path = tmp_path / "deck.toml"
+    path.write_text(DECK_TEXT)
+    monkeypatch.setattr(settings, "DECK", path)
+    return path
+
+
+def test_settings_change_and_go_back_without_losing_comments(deck_file, capsys):
+    for words in (["fit", "crop"], ["flip", "on"], ["minutes", "5"], ["games", "onepiece"]):
+        assert cli.main(["settings", *words]) == 0
+    text = deck_file.read_text()
+    assert 'fit = "crop"  # whole, crop, stretch' in text
+    assert "flip = true  # keep this comment" in text
+    config = settings.load()
+    assert (config["minutes"], config["games"]) == (5, ["onepiece"])
+    assert cli.main(["settings", "fit", "default"]) == 0
+    assert "fit" not in settings.load()
+    capsys.readouterr()
+    assert cli.main(["settings"]) == 0
+    output = capsys.readouterr().out
+    assert re.search(r"fit +stretch .*panel default", output) and re.search(r"flip +on", output)
+
+
+@pytest.mark.parametrize("words", [["fit", "zoom"], ["flip", "maybe"], ["minutes", "1"],
+                                   ["minutes", "nan"], ["minutes", "soon"], ["panel", "tv"],
+                                   ["games", "chess"], ["fit", "whole", "crop"]])
+def test_wrong_settings_change_nothing(deck_file, words, capsys):
+    assert cli.main(["settings", *words]) == 1
+    assert words[0] in capsys.readouterr().err
+    assert deck_file.read_text() == DECK_TEXT
+
+
+@pytest.mark.parametrize("words, gone", [(["2"], "onepiece:OP01-003"), (["nami"], "onepiece:OP01-016"),
+                                         (["base1-4"], "base1-4"), (["op01-003"], "onepiece:OP01-003")])
+def test_remove_by_number_name_or_id(deck_file, words, gone):
+    before = settings.load()["cards"]
+    assert cli.main(["remove", *words]) == 0
+    assert settings.load()["cards"] == [entry for entry in before if entry != gone]
+
+
+@pytest.mark.parametrize("text", ["0", "4", "zoro", "romance dawn"])
+def test_unclear_remove_changes_nothing(deck_file, text):
+    assert cli.main(["remove", text]) == 1
+    assert deck_file.read_text() == DECK_TEXT
+
+
+def test_names_and_ids_are_understood(web, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+    games = ["onepiece"]
+    assert pick.one("blue hat", games) == "onepiece:OP01-002"
+    assert pick.one("onepiece", games) == "onepiece:all"
+    assert pick.several(["blue", "hat"], games) == ["onepiece:OP01-002"]
+    assert pick.several(["onepiece:ST01-001", "all"], games) == ["onepiece:ST01-001", "all"]
+    with pytest.raises(net.CatalogError, match="2 cards match"):
+        pick.one("red hat", games)
+    with pytest.raises(net.CatalogError, match="no card matches"):
+        pick.one("ghost", games)
+    # An id is looked up in every game, whichever has it.
+    monkeypatch.setattr(GAMES["pokemon"], "card", lambda _id: (_ for _ in ()).throw(
+        net.CatalogError("not here")), raising=False)
+    assert pick.one("ST01-001", games) == "onepiece:ST01-001"
+
+
+def test_choosing_from_a_list(web, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(pick, "PAGE", 1)
+    answers = iter(["2", "", "", "2"])  # 2 is not on screen until Enter shows it
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert pick.one("red hat", ["onepiece"]) == "onepiece:OP01-001_promo"
+    monkeypatch.setattr("builtins.input", lambda _prompt: "q")
+    assert cli.main(["show", "red", "hat"]) == 130
+
+
+def test_again_redraws_the_card_on_the_panel(deck_file, monkeypatch, tmp_path, capsys):
+    assert cli.main(["again"]) == 1
+    drawn = []
+    monkeypatch.setattr(cli, "show", drawn.append)
+    assert cli.main(["show", "onepiece:OP01-002"]) == 0
+    assert cli.main(["show", "onepiece:ST01-001", "--out", str(tmp_path / "x.png")]) == 0
+    capsys.readouterr()
+    assert cli.main(["again", "--flip"]) == 0
+    assert "onepiece:OP01-002" in capsys.readouterr().out
+    assert drawn[1].flipped and not drawn[0].flipped
+
+
+def test_defaults_are_every_card_shuffled_stretched_and_upside_down(deck_file, monkeypatch):
+    deck_file.write_text('panel = "epd3in7"\ncards = []\n')
+    frames, waits = [], []
+    monkeypatch.setattr(cli, "show", frames.append)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 12:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    seen = []
+    monkeypatch.setattr(cli.catalog, "get_card",
+                        lambda ref, real=catalog.get_card: seen.append(ref) or real("onepiece:OP01-001"))
+    assert cli.main(["slideshow"]) == 130
+    everything = deck.expand(["all"])
+    assert len(everything) == 6
+    assert sorted(seen[:6]) == sorted(seen[6:12]) == sorted(everything)  # two full rounds
+    assert waits == [600] * 12 and all(frame.flipped for frame in frames)
+    assert settings.look_for(PANELS["epd3in7"], settings.load()).fit == "stretch"
+
+
+def test_source_list_shows_only_the_list(deck_file):
+    parser = cli._parser(settings.load())
+    assert len(cli._cards(parser.parse_args(["next"]), settings.load())) == 6
+    assert cli.main(["settings", "source", "list"]) == 0
+    config = settings.load()
+    assert cli._cards(parser.parse_args(["next"]), config)[0] == "pokemon:base1-4"
+    assert len(cli._cards(parser.parse_args(["slideshow", "--all"]), config)) == 6
+
+
+def test_only_one_slideshow_runs(deck_file, capsys):
+    with cli._only_slideshow():
+        assert cli.main(["slideshow"]) == 1
+    assert "already running" in capsys.readouterr().err
+
+
+def test_autostart_and_settings_control_the_service(deck_file, system):
+    assert cli.main(["autostart", "on"]) == 0
+    assert "bin/eink_cards slideshow" in service.UNIT.read_text()
+    assert f"systemctl --user enable {service.NAME}" in system
+    system.clear()
+    assert cli.main(["flip", "off"]) == 0
+    assert system[-1] == f"systemctl --user restart {service.NAME}"
+    assert cli.main(["autostart", "off"]) == 0
+    assert system[-1] == f"systemctl --user disable --now {service.NAME}"
+
+
+def test_being_stopped_by_the_system_is_like_ctrl_c(deck_file, monkeypatch):
+    def stopped(_frame):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(cli, "show", stopped)
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        assert cli.main(["show", "sample"]) == 130
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def test_slideshow_refuses_to_refresh_too_fast(web, capsys):

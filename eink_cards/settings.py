@@ -1,22 +1,78 @@
-"""Works out how to draw: command line, then deck.toml, then the panel's own look."""
+"""Settings in deck.toml, and how a card should look.
+
+A look comes from the command line, then deck.toml, then the panel's own look.
+"""
 
 import tomllib
 from dataclasses import asdict
 from pathlib import Path
 
+from . import deck
 from .games import GAMES
-from .panels import CHOICES, Look, Panel
+from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
+DEFAULTS = {"games": list(GAMES), "source": "all", "shuffle": True, "minutes": 10, "flip": True,
+            "caption": False}
+ABOUT = {
+    "panel": "the connected e-ink panel",
+    "games": "games to show",
+    "source": "every card (all), or only your list (list)",
+    "shuffle": "random order",
+    "minutes": "time between slideshow cards",
+    "flip": "turn the card upside down",
+    "caption": "show the name, set and rarity",
+    "fit": "how a card fills the screen",
+    "background": "colour around a whole card",
+    "dither": "how shades are made",
+    "orientation": "which way up the panel is",
+}
 
 
 def load() -> dict:
-    config = {"flip": False, "caption": False, "shuffle": False, "games": list(GAMES)}
-    config |= tomllib.loads(DECK.read_text())
-    unknown = [name for name in config["games"] if name not in GAMES]
-    if unknown or not config["games"]:
+    config = DEFAULTS | tomllib.loads(DECK.read_text())
+    if not config["games"] or any(name not in GAMES for name in config["games"]):
         raise ValueError(f"games in deck.toml must be some of {', '.join(GAMES)}")
+    if config["source"] not in ("all", "list"):
+        raise ValueError("source in deck.toml must be all or list")
     return config
+
+
+def options(name: str) -> str:
+    """The allowed values, for people."""
+    if name in CHOICES:
+        return ", ".join([*CHOICES[name], "default"])
+    return {"panel": ", ".join(PANELS), "games": ", ".join([*GAMES, "all"]),
+            "minutes": "a number", "source": "all, list"}.get(name, "on, off")
+
+
+def _parse(name: str, words: list[str], config: dict):
+    """The value to store, or None to go back to the panel's own look."""
+    word = words[0].lower() if len(words) == 1 else ""
+    if name == "games" and all(item in (*GAMES, "all") for item in words):
+        return [game for game in GAMES if game in words or "all" in words]
+    if name == "source" and word in ("all", "list"):
+        return word
+    if name == "panel" and words[0] in PANELS and len(words) == 1:
+        return words[0]
+    if name in CHOICES and word in (*CHOICES[name], "default"):
+        return None if word == "default" else word
+    if name in ("shuffle", "flip", "caption") and word in ("on", "off"):
+        return word == "on"
+    if name == "minutes":
+        least = get_panel(config["panel"]).cooldown / 60
+        try:
+            minutes = float(word)
+        except ValueError:
+            minutes = 0
+        if least <= minutes <= 7 * 24 * 60:
+            return int(minutes) if minutes.is_integer() else minutes
+        raise ValueError(f"minutes must be a number from {least:g} (to protect the panel) to 10080")
+    raise ValueError(f"{name} can be: {options(name)}")
+
+
+def change(name: str, words: list[str]) -> None:
+    deck.set_option(DECK, name, _parse(name, words, load()))
 
 
 def look_for(panel: Panel, config: dict, chosen: dict | None = None,
@@ -32,3 +88,19 @@ def look_for(panel: Panel, config: dict, chosen: dict | None = None,
     if "fit" not in asked and (caption or look["orientation"] != panel.look.orientation):
         look["fit"] = "whole"
     return Look(**look)
+
+
+def table(config: dict) -> list[tuple[str, str, str]]:
+    """(name, value, description) of every setting."""
+    look = asdict(look_for(get_panel(config["panel"]), config, caption=config["caption"]))
+    rows = []
+    for name, about in ABOUT.items():
+        value = config.get(name, look.get(name))
+        if isinstance(value, bool):
+            value = "on" if value else "off"
+        elif isinstance(value, list):
+            value = ", ".join(value)
+        if name in CHOICES and name not in config:
+            about += " (panel default)"
+        rows.append((name, str(value), about))
+    return rows

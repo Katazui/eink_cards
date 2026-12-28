@@ -24,9 +24,11 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 
 - **Entries** look like `onepiece:OP01-001`, `onepiece:set:OP-01`, `onepiece:all` or `all`. Without a game, Pokemon is meant. Only `catalog.py` parses them; a `Game` sees plain ids.
 - **`games` in `deck.toml`** filters what `next` and `slideshow` show (`deck.only`). `search`, `sets`, `show` and `slideshow --cards` ignore it.
+- **Names typed by people** become entries in `pick.py`, which asks when several cards match. Everything after it works with entries only.
+- **`deck.toml` is edited by commands and by hand.** `deck.py` changes single lines and saves only if the result parses to exactly the intended data, so comments survive. Never rewrite the file whole; it holds the owner's own choices.
 - **Adding a game** means a `Game` subclass listed in `games/__init__.py`. `set_ids` and `all_ids` must leave out cards without images.
 - **One Piece** answers everything from full lists downloaded weekly, because its server is paid for by one person. Its `card_image_id` repeats for different artwork, so ids come from image file names.
-- **The look** (fit, background, dither, orientation) is resolved in `settings.py`: command line, then `deck.toml`, then `Panel.look`. New hardware recommendations belong in `Panel.look`, not in code elsewhere.
+- **The look** (fit, background, dither, orientation) is resolved in `settings.py`, which also lists and checks every setting: command line, then `deck.toml`, then `Panel.look`. New hardware recommendations belong in `Panel.look`, not in code elsewhere.
 - **Ink indexes are the common format.** `dither()` returns indexes into `panel.inks`. Each `Ink` has two colours: `seen` (how it looks; dithering and previews use it) and `code` (what the driver needs). Mixing them up gives wrong colours only on the real panel. `seen` values are estimates, not measurements.
 - **Images go to the driver already dithered**, in native size and in exact `code` colours. Waveshare's colour drivers quantize again, which is harmless only because the colours match exactly.
 - **Waveshare's drivers have inconsistent interfaces.** `Panel.protocol` picks the function in `display.py` that knows the calling style. Check a new driver's `init`, `display` and palette first.
@@ -35,6 +37,7 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 ## Constraints
 
 - Refreshing too often can damage a panel. Every refresh must go through `display.show()`, which makes commands take turns and waits for `Panel.cooldown`, remembered in `cache/refreshes.json`. Do not bypass it or call `send()` directly on hardware.
+- The slideshow normally runs as a systemd user service (`service.py`), so assume it is using the panel. Changing a setting restarts it. SIGTERM is handled like Ctrl+C so the panel is powered off.
 - `epd.sleep()` must always run after drawing, and power must be cut on errors. `display.send()` does both.
 - Images are fetched one at a time as they are shown, never in bulk, to go easy on the free services.
 - Card images are copyrighted: they stay in `cache/`, which git ignores. Tests and previews use the made-up card in `sample.py`.

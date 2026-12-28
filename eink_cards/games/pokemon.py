@@ -32,9 +32,12 @@ class Pokemon(Game):
             image_url=f"{image}/high.png" if image else None,
         )
 
-    def search(self, text: str) -> list[tuple[str, str]]:
+    def search(self, text: str) -> list[tuple[str, str, str]]:
         found = web.download_json(f"{API}/cards?{urllib.parse.urlencode({'name': text})}")
-        return [(card["id"], card["name"]) for card in found if card.get("image")]
+        sets = {item.id: item.name for item in self.sets()}
+        # A card id is its set id, a dash and its number.
+        return [(card["id"], card["name"], sets.get(card["id"].rpartition("-")[0], "unknown set"))
+                for card in found if card.get("image")]
 
     def sets(self) -> list[CardSet]:
         data = web.cached("pokemon/lists/sets", lambda: web.download_json(f"{API}/sets"))

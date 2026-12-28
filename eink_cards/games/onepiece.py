@@ -63,10 +63,10 @@ class OnePiece(Game):
                             row["rarity"], row["image"])
         raise web.CatalogError(f"there is no One Piece card with id {card_id!r}")
 
-    def search(self, text: str) -> list[tuple[str, str]]:
-        found = {row["id"]: row["name"] for row in reversed(self._index())
+    def search(self, text: str) -> list[tuple[str, str, str]]:
+        found = {row["id"]: (row["name"], row["set_name"]) for row in reversed(self._index())
                  if text.lower() in row["name"].lower()}
-        return list(reversed(found.items()))
+        return [(card_id, *names) for card_id, names in reversed(found.items())]
 
     def sets(self) -> list[CardSet]:
         found: dict[str, list] = {}

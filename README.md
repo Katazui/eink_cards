@@ -30,13 +30,15 @@ Both services are free and need no account. [Other games](#add-a-game), such as 
 
 ## Show cards
 
+These work from any folder. Run `eink_cards --help` to see every command.
+
 ```bash
-eink_cards show onepiece:OP01-001            # one card
-eink_cards next                              # the next card in deck.toml
-eink_cards slideshow --minutes 10            # keep going through deck.toml
-eink_cards slideshow --game onepiece         # only the One Piece cards in it
+eink_cards show charizard                    # by name; pick from a list if several match
+eink_cards next                              # the next card in your list
+eink_cards again                             # redraw the current card
+eink_cards slideshow                         # keep changing cards
+eink_cards slideshow --list                  # only the cards in your list
 eink_cards slideshow --cards pokemon:set:base1
-eink_cards slideshow --all --shuffle         # every card of the games you show
 eink_cards clear                             # blank the panel before storing it
 ```
 
@@ -44,55 +46,64 @@ Add `--out card.png` to save a preview instead of using the panel.
 
 The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits and then draws.
 
-Run `eink_cards --help` for every command. It works from any folder.
+### Start with the Pi
 
-## Choose games
+`./setup.sh` makes the slideshow start by itself whenever the Pi turns on. By default it goes through every card in random order.
 
 ```bash
-eink_cards games                             # list games and whether they are shown
-eink_cards games onepiece                    # only show One Piece
-eink_cards games all                         # show every game
+eink_cards autostart                         # is it on?
+eink_cards autostart off                     # stop it, now and in future
+eink_cards autostart on
+journalctl --user -u eink_cards -n 20        # what it has been doing
 ```
 
-This applies to `next` and `slideshow`, and is saved as `games` in `deck.toml`. Your card list is kept, so hidden games come back when you show them again. For one command only, add `--game onepiece`.
+Other commands still work while it runs, and it picks up changed settings by itself.
 
-## Shuffle
+## Your list
 
-```bash
-eink_cards shuffle on                        # random order from now on
-eink_cards shuffle off                       # back to the order in deck.toml
-eink_cards next --shuffle                    # just this once
-eink_cards slideshow --all --shuffle         # every card of the games you show
-```
-
-It works on any list: your own cards, a set, a game or everything. Each card comes up once before any repeats, and `next` remembers its place between runs.
-
-## Choose cards
+Every card is shown by default. To show only your own list, run `eink_cards settings source list`.
 
 ```bash
-eink_cards search luffy                      # find cards in every game
-eink_cards sets --game onepiece              # list sets
-eink_cards add onepiece:OP01-001             # one card
+eink_cards cards                             # see it
+eink_cards add luffy                         # a card by name
+eink_cards add base1-58 OP01-001             # cards by id
 eink_cards add pokemon:set:base2             # a whole set
-eink_cards add onepiece:all                  # a whole game
+eink_cards add onepiece                      # a whole game
+eink_cards remove 3                          # by number, id or name
+eink_cards search zoro                       # look without adding
+eink_cards sets jungle                       # find a set's id
 ```
 
-These go in `deck.toml`, where you can also edit or remove them. Restart a running slideshow to pick up changes. Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
+Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
 
-## Change the look
+## Settings
 
-Each panel comes with the look that suits it best. The 3.7" panel stretches cards to fill its screen. To choose for yourself, set these in `deck.toml`, or add them to one command, such as `--fit whole`:
+```bash
+eink_cards settings                          # see them all
+eink_cards settings fit                      # see what one can be
+eink_cards settings fit whole                # change it
+eink_cards settings fit default              # back to the panel's own look
+```
 
 | Setting | Choices |
 |---|---|
+| `panel` | the connected panel (see below) |
+| `games` | which games `next` and `slideshow` show, or `all` |
+| `source` | `all` for every card of those games, `list` for only your list |
+| `shuffle` | `on` for random order, each card once before any repeats |
+| `minutes` | time between slideshow cards, at least 3 |
+| `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
+| `caption` | `on` adds the name, set and rarity to a whole card |
 | `fit` | `whole` (nothing cut), `crop` (cuts the edges), `stretch` (changes the shape) |
 | `background` | `white` or `black`, around a whole card |
 | `dither` | `floyd` (smooth), `atkinson` (more contrast), `bayer` (regular pattern), `none` |
 | `orientation` | `portrait` or `landscape` |
-| `caption` | `true` adds the name, set and rarity to a whole card |
-| `flip` | `true` turns the picture upside down |
 
-`.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
+`games`, `shuffle`, `flip` and `caption` also work on their own, such as `eink_cards flip off`. For one command only, add an option such as `--flip`, `--fit whole` or `--game onepiece`.
+
+`fit`, `background`, `dither` and `orientation` start with what suits the panel best; the 3.7" panel stretches cards to fill its screen. `.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`. Everything is stored in `deck.toml`, which you can also edit by hand.
+
+The defaults are every card, shuffled, turned 180°, every 10 minutes.
 
 ## Use another panel
 
@@ -101,7 +112,7 @@ eink_cards panels                            # supported panels
 .venv/bin/python tools/fetch_driver.py epd7in3e                  # download its driver
 ```
 
-Then set `panel` in `deck.toml`. Only the 3.7" panel has been used on real hardware. The others are tested against Waveshare's drivers with a simulated connection.
+Then choose it with `eink_cards settings panel epd7in3e`. Only the 3.7" panel has been used on real hardware. The others are tested against Waveshare's drivers with a simulated connection.
 
 ### Share the best look for your panel
 

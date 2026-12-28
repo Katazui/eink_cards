@@ -19,3 +19,7 @@ ln -sfn "$PWD/bin/eink_cards" ~/.local/bin/eink_cards
 panel=$(.venv/bin/python -c 'import tomllib; print(tomllib.load(open("deck.toml", "rb"))["panel"])')
 .venv/bin/python tools/fetch_driver.py "$panel"
 .venv/bin/python tools/doctor.py
+
+# Start the slideshow with the Pi, unless that was set up (or turned off) before.
+sudo loginctl enable-linger "$USER"
+[ -e ~/.config/systemd/user/eink_cards.service ] || bin/eink_cards autostart on

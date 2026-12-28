@@ -1,13 +1,22 @@
+# Your cards and settings. `eink_cards settings`, `add` and `remove` edit this file
+# for you, or change it by hand.
+
 # Which panel is connected. `eink_cards panels` lists the choices.
 panel = "epd3in7"
 
-# Which games `next` and `slideshow` show, from the cards below. Easiest is
+# Which games `next` and `slideshow` show, such as
 # `eink_cards games onepiece`, or `eink_cards games all`.
 games = ["pokemon", "onepiece"]
 
+# "all" shows every card of those games, "list" only the cards below
+source = "all"
+
 # true shows cards in random order, each once before any repeats
 # (`eink_cards shuffle on`).
-shuffle = false
+shuffle = true
+
+# Minutes between cards in a slideshow, at least 3
+minutes = 10
 
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.
@@ -17,7 +26,7 @@ shuffle = false
 # orientation = "portrait"  # portrait or landscape
 
 # true turns the picture upside down
-flip = false
+flip = true
 # true adds the name, set and rarity beside a whole card
 caption = false
 
