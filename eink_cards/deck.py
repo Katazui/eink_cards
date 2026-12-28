@@ -1,10 +1,23 @@
-"""The `cards` list in deck.toml. catalog.py describes the entries."""
+"""The `cards` and `games` lists in deck.toml. catalog.py describes the entries."""
 
+import json
 import re
 import tomllib
 from pathlib import Path
 
 from . import catalog, web
+from .games import GAMES
+
+
+def only(entries: list[str], games: list[str]) -> list[str]:
+    """The entries that belong to these games."""
+    split = [part for entry in entries
+             for part in ([f"{name}:all" for name in GAMES] if entry == "all" else [entry])]
+    kept = [entry for entry in split if catalog.parse(entry)[0].name in games]
+    if not kept:
+        raise ValueError(f"there are no {' or '.join(games)} cards in deck.toml; add some with: "
+                         f"eink_cards add {games[0]}:all")
+    return kept
 
 
 def expand(entries: list[str]) -> list[str]:
@@ -51,3 +64,19 @@ def add(path: Path, entry: str) -> str | None:
         raise ValueError("could not edit deck.toml safely; is the last card missing its comma?")
     web.save(path, updated.encode())
     return name
+
+
+def set_games(path: Path, games: list[str]) -> None:
+    """Choose which games `next` and `slideshow` show, keeping the rest of deck.toml."""
+    text = path.read_text()
+    line = f"games = {json.dumps(games)}"
+    updated, found = re.subn(r"^games[ \t]*=[ \t]*\[[^\]\n]*\]", line, text, count=1, flags=re.M)
+    if not found:
+        updated = f"{line}\n{text}"
+    try:
+        correct = tomllib.loads(updated) == tomllib.loads(text) | {"games": games}
+    except tomllib.TOMLDecodeError:
+        correct = False
+    if not correct:
+        raise ValueError("could not edit deck.toml safely; write games on a single line")
+    web.save(path, updated.encode())

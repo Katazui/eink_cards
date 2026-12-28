@@ -31,28 +31,39 @@ Both services are free and need no account. [Other games](#add-a-game), such as 
 ## Show cards
 
 ```bash
-source .venv/bin/activate
-python -m eink_cards show onepiece:OP01-001            # one card
-python -m eink_cards next                              # the next card in deck.toml
-python -m eink_cards slideshow --minutes 10            # keep going through deck.toml
-python -m eink_cards slideshow --game onepiece         # only the One Piece cards in it
-python -m eink_cards slideshow --cards pokemon:set:base1
-python -m eink_cards slideshow --all --shuffle         # every card of every game
-python -m eink_cards clear                             # blank the panel before storing it
+eink_cards show onepiece:OP01-001            # one card
+eink_cards next                              # the next card in deck.toml
+eink_cards slideshow --minutes 10            # keep going through deck.toml
+eink_cards slideshow --game onepiece         # only the One Piece cards in it
+eink_cards slideshow --cards pokemon:set:base1
+eink_cards slideshow --all --shuffle         # every card of the games you show
+eink_cards clear                             # blank the panel before storing it
 ```
 
 Add `--out card.png` to save a preview instead of using the panel.
 
 The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits and then draws.
 
+Run `eink_cards --help` for every command. It works from any folder.
+
+## Choose games
+
+```bash
+eink_cards games                             # list games and whether they are shown
+eink_cards games onepiece                    # only show One Piece
+eink_cards games all                         # show every game
+```
+
+This applies to `next` and `slideshow`, and is saved as `games` in `deck.toml`. Your card list is kept, so hidden games come back when you show them again. For one command only, add `--game onepiece`.
+
 ## Choose cards
 
 ```bash
-python -m eink_cards search luffy                      # find cards in every game
-python -m eink_cards sets --game onepiece              # list sets
-python -m eink_cards add onepiece:OP01-001             # one card
-python -m eink_cards add pokemon:set:base2             # a whole set
-python -m eink_cards add onepiece:all                  # a whole game
+eink_cards search luffy                      # find cards in every game
+eink_cards sets --game onepiece              # list sets
+eink_cards add onepiece:OP01-001             # one card
+eink_cards add pokemon:set:base2             # a whole set
+eink_cards add onepiece:all                  # a whole game
 ```
 
 These go in `deck.toml`, where you can also edit or remove them. Restart a running slideshow to pick up changes. Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
@@ -70,13 +81,13 @@ Each panel comes with the look that suits it best. The 3.7" panel stretches card
 | `caption` | `true` adds the name, set and rarity to a whole card |
 | `flip` | `true` turns the picture upside down |
 
-`python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
+`.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
 
 ## Use another panel
 
 ```bash
-python -m eink_cards panels                            # supported panels
-python tools/fetch_driver.py epd7in3e                  # download its driver
+eink_cards panels                            # supported panels
+.venv/bin/python tools/fetch_driver.py epd7in3e                  # download its driver
 ```
 
 Then set `panel` in `deck.toml`. Only the 3.7" panel has been used on real hardware. The others are tested against Waveshare's drivers with a simulated connection.

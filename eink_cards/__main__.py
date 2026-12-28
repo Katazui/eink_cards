@@ -1,4 +1,4 @@
-"""Command line: python -m eink_cards --help"""
+"""Command line: eink_cards --help"""
 
 import argparse
 import json
@@ -15,6 +15,19 @@ from .games import GAMES
 from .panels import CHOICES, PANELS, get_panel
 from .render import Frame, canvas_size, render, to_frame
 from .web import CatalogError
+
+EXAMPLES = """examples:
+  eink_cards next                         show the next card in your list
+  eink_cards show onepiece:OP01-001       show one card
+  eink_cards search luffy                 find cards by name
+  eink_cards add onepiece:set:OP-01       add a whole set to your list
+  eink_cards games onepiece               only show One Piece from now on
+  eink_cards games all                    show every game again
+  eink_cards slideshow --minutes 10       keep changing cards
+
+Use "eink_cards COMMAND --help" for a command's options. Your card list and
+settings are in deck.toml.
+"""
 
 
 def _next_card(cards: list[str]) -> str:
@@ -55,16 +68,19 @@ def _show_card(ref: str, args, config: dict) -> None:
     _draw(catalog.get_image(card), card.lines(), args, config)
 
 
+def _games(args, config: dict) -> list[str]:
+    return [args.game] if args.game else config["games"]
+
+
 def _slideshow(args, config: dict) -> None:
     least = get_panel(args.panel).cooldown / 60
     if args.minutes < least:
         raise ValueError(f"--minutes must be at least {least:g} to protect the panel")
-    entries = [f"{name}:all" for name in GAMES] if args.all else args.cards or config["cards"]
-    if args.game:
-        entries = [entry for entry in entries
-                   if entry == "all" or catalog.parse(entry)[0].name == args.game]
-        entries = [f"{args.game}:all" if entry == "all" else entry for entry in entries]
-    cards = deck.expand(entries)
+    if args.cards and not args.game:
+        cards = deck.expand(args.cards)  # asked for by name, so show them whatever the game
+    else:
+        entries = ["all"] if args.all else args.cards or config["cards"]
+        cards = deck.expand(deck.only(entries, _games(args, config)))
     if args.shuffle:
         random.shuffle(cards)
     while True:
@@ -101,12 +117,13 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     game = argparse.ArgumentParser(add_help=False)
     game.add_argument("--game", choices=GAMES, help="only this game")
 
-    parser = argparse.ArgumentParser(prog="python -m eink_cards",
-                                     description="Show trading cards on an e-ink display.")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="eink_cards", description="Show trading cards on an e-ink display.",
+        epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     one = commands.add_parser("show", parents=[look], help="show one card")
     one.add_argument("card", help="such as pokemon:base1-4, or 'sample' for the offline test card")
-    commands.add_parser("next", parents=[look], help="show the next card in deck.toml")
+    commands.add_parser("next", parents=[look, game], help="show the next card in deck.toml")
     slides = commands.add_parser("slideshow", parents=[look, game], help="keep changing cards")
     slides.add_argument("--minutes", type=float, default=10)
     slides.add_argument("--shuffle", action="store_true")
@@ -122,7 +139,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     more = commands.add_parser("add", help="add cards to deck.toml")
     more.add_argument("entries", nargs="+", metavar="CARD",
                       help="such as onepiece:OP01-001, pokemon:set:base1, onepiece:all or all")
-    commands.add_parser("games", help="list supported games")
+    games = commands.add_parser("games", help="list games, or choose which ones to show")
+    games.add_argument("names", nargs="*", metavar="GAME", choices=[*GAMES, "all", []],
+                       help=f"{', '.join(GAMES)} or all; leave out to list them")
     commands.add_parser("panels", help="list supported panels")
     return parser
 
@@ -132,8 +151,13 @@ def _run(args, config: dict) -> None:
         for panel in PANELS.values():
             print(f"{panel.name:12} {panel.width}x{panel.height}  {panel.title}")
     elif args.command == "games":
+        if args.names:
+            chosen = [name for name in GAMES if name in args.names or "all" in args.names]
+            deck.set_games(settings.DECK, chosen)
+            config["games"] = chosen
         for game in GAMES.values():
-            print(f"{game.name:12} {game.title}")
+            state = "shown" if game.name in config["games"] else "hidden"
+            print(f"{game.name:12} {state:8} {game.title}")
     elif args.command == "search":
         for game, (card_id, name) in _each_game(args):
             print(f"{game.name + ':' + card_id:26} {name}")
@@ -154,16 +178,21 @@ def _run(args, config: dict) -> None:
     elif args.command == "show":
         _show_card(args.card, args, config)
     elif args.command == "next":
-        _show_card(_next_card(deck.expand(config["cards"])), args, config)
+        _show_card(_next_card(deck.expand(
+            deck.only(config["cards"], _games(args, config)))), args, config)
     elif args.command == "slideshow":
         _slideshow(args, config)
 
 
 def main(argv: list[str] | None = None) -> int:
-    config = settings.load()
-    args = _parser(config).parse_args(argv)
     try:
-        _run(args, config)
+        config = settings.load()
+        parser = _parser(config)
+        args = parser.parse_args(argv)
+        if args.command:
+            _run(args, config)
+        else:
+            parser.print_help()
     except (CatalogError, DisplayError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

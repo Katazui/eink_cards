@@ -4,13 +4,19 @@ import tomllib
 from dataclasses import asdict
 from pathlib import Path
 
+from .games import GAMES
 from .panels import CHOICES, Look, Panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 
 
 def load() -> dict:
-    return {"flip": False, "caption": False} | tomllib.loads(DECK.read_text())
+    config = {"flip": False, "caption": False, "games": list(GAMES)}
+    config |= tomllib.loads(DECK.read_text())
+    unknown = [name for name in config["games"] if name not in GAMES]
+    if unknown or not config["games"]:
+        raise ValueError(f"games in deck.toml must be some of {', '.join(GAMES)}")
+    return config
 
 
 def look_for(panel: Panel, config: dict, chosen: dict | None = None,

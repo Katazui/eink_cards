@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import tomllib
 import types
 
 import pytest
@@ -435,6 +436,32 @@ def test_add_leaves_a_file_it_cannot_edit_alone(web, tmp_path, text):
     with pytest.raises(ValueError):
         deck.add(path, "test1-1")
     assert path.read_text() == text
+
+
+def test_only_chosen_games_are_shown():
+    entries = ["base1-4", "onepiece:set:OP-01", "all"]
+    assert deck.only(entries, ["onepiece"]) == ["onepiece:set:OP-01", "onepiece:all"]
+    assert deck.only(entries, list(GAMES))[:2] == entries[:2]
+    with pytest.raises(ValueError, match="eink_cards add onepiece:all"):
+        deck.only(["base1-4"], ["onepiece"])
+
+
+def test_games_command_saves_the_choice(web, monkeypatch, tmp_path, capsys):
+    path = tmp_path / "deck.toml"
+    before = settings.DECK.read_text()
+    path.write_text(before)
+    monkeypatch.setattr(settings, "DECK", path)
+    assert cli.main(["games", "onepiece"]) == 0
+    assert "pokemon      hidden" in capsys.readouterr().out
+    assert settings.load()["games"] == ["onepiece"]
+    assert settings.load()["cards"] == tomllib.loads(before)["cards"]
+    assert cli.main(["games", "all"]) == 0
+    assert settings.load()["games"] == list(GAMES)
+    path.write_text('games = ["chess"]\npanel = "epd3in7"\ncards = []\n')
+    assert cli.main(["games"]) == 1
+    path.write_text('panel = "epd3in7"\ncards = []\n')  # an older file without the setting
+    assert cli.main(["games", "pokemon"]) == 0
+    assert settings.load()["games"] == ["pokemon"]
 
 
 def test_next_goes_round_the_deck(web):

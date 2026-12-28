@@ -12,7 +12,7 @@ Shows trading cards on an e-ink panel. The target is a Raspberry Pi 3A+ (512 MB 
 .venv/bin/python -m pytest -q -k red_panel_layers   # one test
 .venv/bin/python tools/doctor.py                    # is this Pi ready?
 .venv/bin/python tools/preview_panels.py            # test card on every panel, into out/
-.venv/bin/python -m eink_cards show sample --out out/x.png   # offline preview
+eink_cards show sample --out out/x.png   # offline preview
 .venv/bin/python tools/fetch_driver.py epd7in3e     # get another panel's driver
 ```
 
@@ -23,6 +23,7 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 `deck.py` (entries) → `catalog.py` → `games/*.py` (one per game, using `web.py` to download and cache) → `render.py` (layout, contrast) → `dither.py` (ink indexes) → `Frame` → `display.py` (Waveshare driver) or `--out` (PNG).
 
 - **Entries** look like `onepiece:OP01-001`, `onepiece:set:OP-01`, `onepiece:all` or `all`. Without a game, Pokemon is meant. Only `catalog.py` parses them; a `Game` sees plain ids.
+- **`games` in `deck.toml`** filters what `next` and `slideshow` show (`deck.only`). `search`, `sets`, `show` and `slideshow --cards` ignore it.
 - **Adding a game** means a `Game` subclass listed in `games/__init__.py`. `set_ids` and `all_ids` must leave out cards without images.
 - **One Piece** answers everything from full lists downloaded weekly, because its server is paid for by one person. Its `card_image_id` repeats for different artwork, so ids come from image file names.
 - **The look** (fit, background, dither, orientation) is resolved in `settings.py`: command line, then `deck.toml`, then `Panel.look`. New hardware recommendations belong in `Panel.look`, not in code elsewhere.
@@ -37,6 +38,7 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - `epd.sleep()` must always run after drawing, and power must be cut on errors. `display.send()` does both.
 - Images are fetched one at a time as they are shown, never in bulk, to go easy on the free services.
 - Card images are copyrighted: they stay in `cache/`, which git ignores. Tests and previews use the made-up card in `sample.py`.
+- The `eink_cards` command is `bin/eink_cards`, linked into `~/.local/bin` by `setup.sh`. The project is not pip-installed.
 - `spidev`, `gpiozero` and `lgpio` come from apt, so the venv uses `--system-site-packages`.
 - `vendor/` is downloaded from a pinned Waveshare commit. Change `COMMIT` in `tools/fetch_driver.py` rather than editing files there.
 - Pillow does the per-pixel work in C. `atkinson` is pure Python and takes about 2.5 s on the Pi, against 0.3 s for `floyd`.

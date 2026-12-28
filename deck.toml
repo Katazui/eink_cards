@@ -1,5 +1,9 @@
-# Which panel is connected. `python -m eink_cards panels` lists the choices.
+# Which panel is connected. `eink_cards panels` lists the choices.
 panel = "epd3in7"
+
+# Which games `next` and `slideshow` show, from the cards below. Easiest is
+# `eink_cards games onepiece`, or `eink_cards games all`.
+games = ["pokemon", "onepiece"]
 
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.
@@ -14,7 +18,7 @@ flip = false
 caption = false
 
 # One card, "onepiece:set:OP-01" for a set, "onepiece:all" for a game, or "all".
-# Easiest is `python -m eink_cards add onepiece:OP01-001`; find ids with `search`
+# Easiest is `eink_cards add onepiece:OP01-001`; find ids with `search`
 # and `sets`.
 cards = [
     "pokemon:base1-4",  # Charizard, Base Set

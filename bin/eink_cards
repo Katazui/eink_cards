@@ -1,0 +1,5 @@
+#!/bin/bash
+# Runs the project from any folder. setup.sh links this into ~/.local/bin.
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+# -P stops Python from picking up files in the current folder by mistake.
+PYTHONPATH="$root" exec "$root/.venv/bin/python" -P -m eink_cards "$@"

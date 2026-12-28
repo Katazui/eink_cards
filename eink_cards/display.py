@@ -110,7 +110,8 @@ def _turn(panel: Panel):
             fcntl.flock(lock, fcntl.LOCK_EX)
         left = cooldown_left(panel)
         if left > 0:
-            print(f"Letting the panel rest; drawing in {left:.0f}s (Ctrl+C to cancel).", flush=True)
+            print(f"Drawing in {left:.0f}s: this panel needs {panel.cooldown}s between refreshes "
+                  "(Ctrl+C to cancel).", flush=True)
             time.sleep(left)
         _note_refresh(panel)  # also counts if drawing is cut short
         try:
