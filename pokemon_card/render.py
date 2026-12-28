@@ -8,6 +8,8 @@ from .dither import dither, paint
 from .panels import Panel
 
 MARGIN = 4
+FITS = ("whole", "crop", "stretch")
+BACKGROUNDS = ("white", "black")
 
 
 @dataclass
@@ -36,7 +38,8 @@ def _fit_font(draw: ImageDraw.ImageDraw, text: str, width: int, size: int):
     return ImageFont.load_default(size)
 
 
-def _caption(canvas: Image.Image, box: tuple[int, int, int, int], lines: list[str]) -> None:
+def _caption(canvas: Image.Image, box: tuple[int, int, int, int], lines: list[str],
+             colour: str) -> None:
     draw = ImageDraw.Draw(canvas)
     left, top, right, bottom = box
     width = right - left - 2 * MARGIN
@@ -47,26 +50,37 @@ def _caption(canvas: Image.Image, box: tuple[int, int, int, int], lines: list[st
     heights = [int(font.size * 1.3) for font in fonts]
     y = top + (bottom - top - sum(heights)) // 2
     for line, font, height in zip(lines, fonts, heights):
-        draw.text(((left + right) // 2, y), line, font=font, fill="black", anchor="ma")
+        draw.text(((left + right) // 2, y), line, font=font, fill=colour, anchor="ma")
         y += height
 
 
-def compose(card: Image.Image, lines: list[str], size: tuple[int, int]) -> Image.Image:
-    """Fit the whole card on the canvas and centre it, or add a caption in the spare space."""
+def compose(card: Image.Image, lines: list[str], size: tuple[int, int], fit: str = "whole",
+            background: str = "white") -> Image.Image:
+    """Place the card on the canvas. Only a whole card leaves room for a caption."""
+    if fit not in FITS:
+        raise ValueError(f"fit must be one of {', '.join(FITS)}, not {fit!r}")
+    if background not in BACKGROUNDS:
+        raise ValueError(f"background must be white or black, not {background!r}")
     width, height = size
-    canvas = Image.new("RGB", size, "white")
+    canvas = Image.new("RGB", size, background)
     if card.mode in ("RGBA", "LA", "P"):
         card = card.convert("RGBA")
-        backing = Image.new("RGBA", card.size, "white")
+        backing = Image.new("RGBA", card.size, background)
         card = Image.alpha_composite(backing, card)
-    card = ImageOps.contain(card.convert("RGB"), size, Image.Resampling.LANCZOS)
+    card = card.convert("RGB")
+    if fit == "crop":
+        return ImageOps.fit(card, size, Image.Resampling.LANCZOS)
+    if fit == "stretch":
+        return card.resize(size, Image.Resampling.LANCZOS)
+    card = ImageOps.contain(card, size, Image.Resampling.LANCZOS)
+    text = "black" if background == "white" else "white"
     below, beside = height - card.height, width - card.width
     if lines and below >= 40:
         canvas.paste(card, (beside // 2, 0))
-        _caption(canvas, (0, card.height, width, height), lines)
+        _caption(canvas, (0, card.height, width, height), lines, text)
     elif lines and beside >= 100:
         canvas.paste(card, (0, below // 2))
-        _caption(canvas, (card.width, 0, width, height), lines)
+        _caption(canvas, (card.width, 0, width, height), lines, text)
     else:
         canvas.paste(card, (beside // 2, below // 2))
     return canvas
@@ -101,6 +115,7 @@ def canvas_size(panel: Panel, orientation: str) -> tuple[int, int]:
 
 
 def render(card: Image.Image, lines: list[str], panel: Panel, method: str = "floyd",
-           orientation: str = "portrait", flip: bool = False) -> Frame:
-    canvas = compose(card, lines, canvas_size(panel, orientation))
+           orientation: str = "portrait", flip: bool = False, fit: str = "whole",
+           background: str = "white") -> Frame:
+    canvas = compose(card, lines, canvas_size(panel, orientation), fit, background)
     return to_frame(enhance(canvas, panel), panel, method, flip)

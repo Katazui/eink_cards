@@ -61,6 +61,35 @@ def test_without_caption_the_whole_card_is_centred(size):
     assert abs(left - (size[0] - right)) <= 1 and abs(top - (size[1] - bottom)) <= 1
 
 
+@pytest.mark.parametrize("fit", ["crop", "stretch"])
+@pytest.mark.parametrize("size", [(280, 480), (480, 280), (480, 800)])
+def test_crop_and_stretch_fill_the_screen(fit, size):
+    # A red card with a blue left half: cropping keeps the middle, stretching keeps it all.
+    card = Image.new("RGB", (600, 825), "red")
+    card.paste("blue", (0, 0, 300, 825))
+    canvas = compose(card, ["ignored"], size, fit)
+    assert canvas.size == size
+    assert canvas.getpixel((0, 0)) == canvas.getpixel((0, size[1] - 1)) == (0, 0, 255)
+    assert canvas.getpixel((size[0] - 1, 0)) == (255, 0, 0)
+
+
+def test_black_background_stays_solid_and_caption_turns_white():
+    panel = PANELS["epd3in7"]
+    clear = Image.new("RGBA", (600, 825), (0, 0, 0, 0))  # like a card's see-through corners
+    assert compose(clear, [], (280, 480), background="black").getextrema() == ((0, 0),) * 3
+    plain, captioned = (render(sample_card(), lines, panel, background="black").preview()
+                        .crop((0, 440, 280, 480)).convert("L").getextrema()
+                        for lines in ([], LINES))
+    assert plain == (0, 0)
+    assert captioned == (0, 255)
+
+
+@pytest.mark.parametrize("option", [{"fit": "zoom"}, {"background": "pink"}])
+def test_wrong_settings_are_reported(option):
+    with pytest.raises(ValueError, match="must be"):
+        compose(sample_card(), [], (280, 480), **option)
+
+
 @pytest.mark.parametrize("flags, expected", [([], False), (["--caption"], True)])
 def test_caption_is_off_unless_asked_for(tmp_path, flags, expected):
     out = tmp_path / "card.png"

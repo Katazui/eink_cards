@@ -38,6 +38,18 @@ python -m pokemon_card clear                     # blank the panel before storin
 
 Add `--out card.png` to save a preview instead of using the panel. Choose your cards, panel, dithering and orientation in `deck.toml`. The whole card is shown on its own; set `caption = true` there, or add `--caption`, to include its name, set and rarity.
 
+### Fill the screen
+
+A card is wider than the 3.7" panel's shape, so a whole card leaves bands above and below. These settings in `deck.toml` change that, and each also works for one command:
+
+| Setting | Choices |
+|---|---|
+| `fit` / `--fit` | `whole` (nothing cut), `crop` (cuts the edges), `stretch` (changes the shape) |
+| `background` / `--background` | `white` or `black`, around a whole card |
+| `caption` / `--caption` | `true` adds the name, set and rarity to a whole card |
+
+To compare them first, run `python tools/compare_fits.py base1-4` and open `out/fits.png`.
+
 ## Use another panel
 
 ```bash
@@ -54,6 +66,7 @@ Then set `panel` in `deck.toml`. For a panel that is not listed, add it to `poke
 | `tools/doctor.py` | Checks SPI, permissions, libraries and the driver |
 | `tools/test_pattern.py` | Shows every ink, to check wiring and shades |
 | `tools/preview_panels.py` | Saves the test card as each panel would show it |
+| `tools/compare_fits.py` | Saves whole, cropped and stretched versions side by side |
 | `tools/fetch_driver.py` | Downloads a panel's Waveshare driver |
 
 Pokemon cards and their artwork belong to their owners. This is a personal project, and no card images are included.

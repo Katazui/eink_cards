@@ -5,7 +5,12 @@ dither = "floyd"
 # portrait or landscape; flip turns the picture upside down
 orientation = "portrait"
 flip = false
-# true adds the name, set and rarity in the space beside the card
+# whole (nothing cut), crop (fills the screen, cuts the edges) or
+# stretch (fills the screen, changes the card's shape)
+fit = "whole"
+# white or black, for the space around a whole card
+background = "white"
+# true adds the name, set and rarity in the space beside a whole card
 caption = false
 
 # Card ids from `python -m pokemon_card search NAME`
