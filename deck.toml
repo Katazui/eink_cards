@@ -26,6 +26,9 @@ shuffle = true
 # comes up as often as a large one
 balance = true
 
+# true shows only cards saved on this Pi (`eink_cards download 200` saves more)
+offline = false
+
 # Minutes between cards in a slideshow, at least 3
 minutes = 3
 

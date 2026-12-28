@@ -32,6 +32,9 @@ EXAMPLES = """examples:
   eink_cards add onepiece            add every One Piece card
   eink_cards remove 3                remove card number 3 from your list
 
+  eink_cards download 200            save 200 more cards for later
+  eink_cards offline on              use only saved cards
+
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
   eink_cards flip off                turn cards the other way up
@@ -44,7 +47,8 @@ EXAMPLES = """examples:
 Use "eink_cards COMMAND --help" for a command's options.
 """
 SWITCHES = {"shuffle": "random order", "flip": "turn cards upside down",
-            "caption": "show the name, set and rarity"}
+            "caption": "show the name, set and rarity",
+            "offline": "show only cards saved on this Pi"}
 STATE = "state.json"
 
 
@@ -144,8 +148,9 @@ def _show_card(ref: str, args, config: dict) -> bool:
     card = catalog.get_card(ref)
     if not catalog.is_wanted(ref, card, settings.kinds(config)):
         return False
+    image = catalog.get_image(card)
     print(f"{card.name} ({card.ref})", flush=True)
-    _draw(catalog.get_image(card), card.lines(), args, config, GAMES[card.game].unaltered)
+    _draw(image, card.lines(), args, config, GAMES[card.game].unaltered)
     if not args.out:
         _remember(_state() | {"current": card.ref})
     return True
@@ -157,6 +162,17 @@ def _games(args, config: dict) -> list[str]:
 
 def _cards(args, config: dict) -> list[str]:
     """The cards `next` and `slideshow` go through."""
+    cards = _selection(args, config)
+    if not web.offline:
+        return cards
+    cards = catalog.only_saved(cards, settings.kinds(config))
+    if not cards:
+        raise ValueError("offline is on, but none of these cards are saved; "
+                         "save some with: eink_cards download 100")
+    return cards
+
+
+def _selection(args, config: dict) -> list[str]:
     entries = getattr(args, "cards", None)
     if entries and not args.game:
         # Asked for by name, so show them whatever the game.
@@ -192,12 +208,68 @@ def _slideshow(args, config: dict) -> None:
             try:
                 if not _show_card(ref, args, config):
                     continue
+            except web.Unreachable as error:
+                print(f"No connection for {ref}: {error}", file=sys.stderr)
+                if not _show_saved(cards, args, config):
+                    time.sleep(30)
+                    continue
             except CatalogError as error:
-                # One missing card or a network drop should not end the show.
+                # One missing card should not end the show.
                 print(f"Skipped {ref}: {error}", file=sys.stderr)
                 time.sleep(10)
                 continue
             time.sleep(args.minutes * 60)
+
+
+def _show_saved(cards: list[str], args, config: dict) -> bool:
+    """Show some saved card while there is no connection. False if there is none."""
+    current = _state().get("current")
+    choices = [ref for ref in catalog.only_saved(cards, settings.kinds(config)) if ref != current]
+    try:
+        return bool(choices) and _show_card(random.choice(choices), args, config)
+    except CatalogError as error:
+        print(f"Could not use a saved card: {error}", file=sys.stderr)
+        return False
+
+
+def _download(args, config: dict) -> None:
+    """Save images ahead of time, one a second to go easy on the free services."""
+    if not 1 <= args.count <= catalog.MAX_IMAGES:
+        raise ValueError(f"choose from 1 to {catalog.MAX_IMAGES} cards, the most that are kept")
+    cards = _selection(args, config)
+    order = _shuffled(cards, None, _balanced(args, config))[1] if args.shuffle else cards
+    have, done, failed = set(catalog.saved()), 0, 0
+    for ref in dict.fromkeys(order):
+        if done == args.count or failed == 5:
+            break
+        if ref in have:
+            continue
+        try:
+            card = catalog.get_card(ref)
+            if card.ref in have or not catalog.is_wanted(ref, card, settings.kinds(config)):
+                continue
+            catalog.get_image(card)
+        except CatalogError as error:
+            failed += 1
+            print(f"Skipped {ref}: {error}", file=sys.stderr)
+            continue
+        failed = 0
+        done += 1
+        have.add(card.ref)
+        print(f"{done}/{args.count}  {card.name} ({card.ref})", flush=True)
+        time.sleep(1)
+    if failed == 5:
+        print("Stopped after 5 problems in a row. Run it again later to continue.", file=sys.stderr)
+    elif done < args.count:
+        print("There are no more cards to save with these settings.")
+    _saved_summary()
+
+
+def _saved_summary() -> None:
+    refs = catalog.saved()
+    size = sum(path.stat().st_size for path in web.CACHE.glob("*/images/*"))
+    print(f"{len(refs)} cards are saved on this Pi ({size / 1e6:.0f} MB, "
+          f"newest {catalog.MAX_IMAGES} kept)")
 
 
 def _list_sets(args, games: list[str]) -> None:
@@ -245,6 +317,10 @@ def _autostart(value: str | None) -> None:
 
 def _change(name: str, words: list[str]) -> None:
     """Change a setting if a value was given, then print it."""
+    if name == "offline":
+        _saved_summary()
+        if words == ["on"] and not catalog.saved():
+            raise ValueError("save some cards first with: eink_cards download 100")
     if words:
         settings.change(name, words)
     value = {row[0]: row[1] for row in settings.table(settings.load())}[name]
@@ -265,6 +341,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     mix = argparse.ArgumentParser(add_help=False)
     mix.add_argument("--shuffle", action=argparse.BooleanOptionalAction,
                      default=config["shuffle"], help="random order, without repeats")
+    use = argparse.ArgumentParser(add_help=False)
+    use.add_argument("--offline", action=argparse.BooleanOptionalAction,
+                     default=config["offline"], help="use only cards saved on this Pi")
     source = mix.add_mutually_exclusive_group()
     source.add_argument("--all", dest="source", action="store_const", const="all",
                         help="every card of the games you show")
@@ -280,12 +359,16 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     one = commands.add_parser("show", parents=[look], help="show one card")
     one.add_argument("card", nargs="+",
                      help="a name such as charizard, an id, or 'sample' for the offline test card")
-    commands.add_parser("next", parents=[look, mix, game], help="show the next card")
+    commands.add_parser("next", parents=[look, mix, use, game], help="show the next card")
     commands.add_parser("again", parents=[look], help="redraw the current card")
-    slides = commands.add_parser("slideshow", parents=[look, mix, game], help="keep changing cards")
+    slides = commands.add_parser("slideshow", parents=[look, mix, use, game], help="keep changing cards")
     slides.add_argument("--minutes", type=float, default=config["minutes"])
     slides.add_argument("--cards", nargs="+", metavar="CARD",
                         help="use these instead of your list, such as onepiece:set:OP-01")
+    ahead = commands.add_parser("download", parents=[mix, game],
+                                help="save cards now, to show without a connection")
+    ahead.add_argument("count", nargs="?", type=int, default=100,
+                       help=f"how many more cards, up to {catalog.MAX_IMAGES} (default: 100)")
     commands.add_parser("clear", parents=[look], help="blank the panel, for storage")
     find = commands.add_parser("search", parents=[game], help="find cards by name")
     find.add_argument("name", nargs="+")
@@ -317,6 +400,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
 
 
 def _run(args, config: dict) -> None:
+    web.offline = getattr(args, "offline", False)
     if args.command == "panels":
         for panel in PANELS.values():
             print(f"{panel.name:12} {panel.width}x{panel.height}  {panel.title}")
@@ -389,6 +473,8 @@ def _run(args, config: dict) -> None:
         for _ in range(100):
             if _show_card(_next_card(cards, args.shuffle, _balanced(args, config)), args, config):
                 break
+    elif args.command == "download":
+        _download(args, config)
     elif args.command == "slideshow":
         with _only_slideshow():
             _slideshow(args, config)

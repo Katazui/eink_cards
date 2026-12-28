@@ -7,6 +7,7 @@ There are too many cards to list with their kinds, so `all_ids` gives every name
 as an id such as name=Lightning+Bolt. Its kind is only known once looked up.
 """
 
+import json
 import time
 import urllib.parse
 
@@ -72,9 +73,13 @@ class Magic(Game):
         def fetch() -> dict:
             card = web.download_json(f"{API}/cards/{path}")
             time.sleep(PAUSE)
-            return {"id": _id(card), "name": card["name"], "set_name": card["set_name"],
+            data = {"id": _id(card), "name": card["name"], "set_name": card["set_name"],
                     "number": card["collector_number"], "rarity": card["rarity"].capitalize(),
                     "image_url": _image(card), "kind": _kind(card)}
+            # Also save it under its own id, which is what its image is saved as.
+            web.save(web.CACHE / "magic" / "cards" / f"{web.safe_name(data['id'])}.json",
+                     json.dumps(data).encode())
+            return data
 
         return Card(game=self.name,
                     **web.cached(f"magic/cards/{web.safe_name(card_id)}", fetch, days=None))

@@ -1,9 +1,24 @@
+# Card images, card lists and saved state (copyrighted art; downloaded when needed)
+cache/
+# Waveshare's drivers, downloaded by tools/fetch_driver.py
+vendor/
+# Previews and other output
+out/
+*.part
+
+# Python
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
-# Downloaded at runtime: card images and Waveshare's drivers
-cache/
-vendor/
-out/
+
 # Left behind by lgpio
 .lgd-nfy*
+
+# Private or local to one computer
+.env
+*.key
+*.pem
+.claude/settings.local.json
+*.log
+.DS_Store

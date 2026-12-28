@@ -48,6 +48,21 @@ Add `--out card.png` to save a preview instead of using the panel.
 
 The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits and then draws.
 
+### Without a connection
+
+Each image is downloaded once and then reused; the newest 1,000 are kept. To stock up while you have a connection:
+
+```bash
+eink_cards download 200                      # save 200 more cards, about one a second
+eink_cards download 50 --game onepiece
+eink_cards download --list                   # the cards in your list
+eink_cards offline                           # how many are saved
+eink_cards offline on                        # use only saved cards
+eink_cards offline off
+```
+
+`download` follows your settings for games, types and shuffle. If the connection drops during a slideshow, it shows saved cards until the connection is back, even with `offline` off.
+
 ### Start with the Pi
 
 `./setup.sh` makes the slideshow start by itself whenever the Pi turns on. By default it goes through every card in random order.
@@ -76,7 +91,7 @@ eink_cards search zoro                       # look without adding
 eink_cards sets jungle                       # find a set's id
 ```
 
-Images download as each card comes up, and the newest 1,000 are kept (`MAX_IMAGES` in `eink_cards/catalog.py`).
+Images download as each card comes up.
 
 ## Choose games and types of card
 
@@ -118,6 +133,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `source` | `all` for every card of those games, `list` for only your list |
 | `shuffle` | `on` for random order, each card once before any repeats (except with `balance`) |
 | `balance` | `on` makes the games take turns when every card is shuffled; smaller games then repeat sooner |
+| `offline` | `on` shows only cards saved on the Pi |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
 | `caption` | `on` adds the name, set and rarity to a whole card |

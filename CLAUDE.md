@@ -42,7 +42,8 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - Refreshing too often can damage a panel. Every refresh must go through `display.show()`, which makes commands take turns and waits for `Panel.cooldown`, remembered in `cache/refreshes.json`. Do not bypass it or call `send()` directly on hardware.
 - The slideshow normally runs as a systemd user service (`service.py`), so assume it is using the panel. Changing a setting restarts it. SIGTERM is handled like Ctrl+C so the panel is powered off.
 - `epd.sleep()` must always run after drawing, and power must be cut on errors. `display.send()` does both.
-- Images are fetched one at a time as they are shown, never in bulk, to go easy on the free services.
+- Images are fetched one at a time, as they are shown or by `download`, which is paced and limited to `MAX_IMAGES`. Do not add a way to copy a whole catalogue: it is copyrighted art on free services.
+- `web.offline` stops all network use. Without it, a lost connection raises `Unreachable` and the slideshow falls back to saved cards.
 - Card images are copyrighted: they stay in `cache/`, which git ignores. Tests and previews use the made-up card in `sample.py`.
 - The `eink_cards` command is `bin/eink_cards`, linked into `~/.local/bin` by `setup.sh`. The project is not pip-installed.
 - `spidev`, `gpiozero` and `lgpio` come from apt, so the venv uses `--system-site-packages`.

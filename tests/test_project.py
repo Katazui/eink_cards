@@ -20,6 +20,7 @@ from eink_cards.render import compose, render, to_frame
 from eink_cards.sample import LINES, sample_card
 
 ALL = list(PANELS.values())
+REAL_DOWNLOAD = net.download
 METHODS = CHOICES["dither"]
 
 
@@ -392,6 +393,7 @@ def web(monkeypatch, tmp_path):
         return CARD if "/cards/" in url else LIST
 
     monkeypatch.setattr(net, "CACHE", tmp_path)
+    monkeypatch.setattr(net, "offline", False)
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
     return calls
@@ -643,6 +645,67 @@ def test_balance_is_only_for_whole_games(deck_file):
         assert not cli._balanced(parser.parse_args(words), config)
     assert cli.main(["settings", "balance", "off"]) == 0
     assert not cli._balanced(parser.parse_args(["next"]), settings.load())
+
+
+def test_download_then_offline_uses_only_saved_cards(deck_file, web, monkeypatch, capsys):
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["offline", "on"]) == 1  # nothing saved yet
+    assert cli.main(["next", "--offline"]) == 1
+    assert "eink_cards download" in capsys.readouterr().err
+    assert cli.main(["download", "2", "--game", "onepiece"]) == 0
+    assert len(catalog.saved()) == 2 and "2/2" in capsys.readouterr().out
+    assert cli.main(["download", "50", "--game", "onepiece"]) == 0  # only two more exist
+    assert "no more cards" in capsys.readouterr().out
+    assert len(catalog.saved()) == 4
+    assert cli.main(["offline", "on"]) == 0
+    web.clear()
+    capsys.readouterr()
+    monkeypatch.setattr(net, "download", REAL_DOWNLOAD)  # which refuses while offline
+    for _ in range(4):
+        assert cli.main(["next", "--no-shuffle"]) == 0
+    assert len(set(re.findall(r"onepiece:[^)]+", capsys.readouterr().out))) == 4
+
+
+def test_offline_magic_cards_are_found_by_kind(deck_file, monkeypatch):
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    assert cli.main(["games", "magic"]) == 0
+    assert cli.main(["kinds", "magic", "all"]) == 0
+    assert cli.main(["download", "2"]) == 0
+    assert catalog.saved() == ["magic:tst-1", "magic:tst-2"]
+    names = catalog.expand("magic:all")
+    assert catalog.only_saved(names, {"magic": ("creature",)}) == ["magic:tst-1"]
+
+
+@pytest.mark.parametrize("count", ["0", "1001"])
+def test_download_is_limited(deck_file, count, capsys):
+    assert cli.main(["download", count]) == 1
+    assert "1 to 1000" in capsys.readouterr().err
+
+
+def test_slideshow_uses_saved_cards_when_the_connection_drops(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["show", "onepiece:OP01-001"]) == 0
+    assert cli.main(["show", "onepiece:OP01-002"]) == 0
+    deck.expand(["pokemon:all", "onepiece:all"], settings.kinds(settings.load()))
+    capsys.readouterr()
+
+    def dropped(url):
+        raise net.Unreachable("no network")
+
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 6:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(net, "download", dropped)
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    assert cli.main(["slideshow"]) == 130
+    shown = re.findall(r"\((onepiece:[^)]+)\)", capsys.readouterr().out)
+    assert len(shown) == 6 and set(shown) == {"onepiece:OP01-001", "onepiece:OP01-002"}
+    assert waits == [600] * 6
 
 
 def test_shuffle_keeps_the_place_in_the_normal_order(web):

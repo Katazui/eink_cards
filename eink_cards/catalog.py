@@ -9,7 +9,7 @@ Without a game (base1-4, set:base1), Pokemon is meant.
 """
 
 from pathlib import PurePosixPath
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
@@ -72,6 +72,34 @@ def is_wanted(ref: str, card: Card, kinds: dict[str, tuple[str, ...]]) -> bool:
     return not game.kind_unknown(card_id) or card.kind in kinds.get(game.name, game.kinds)
 
 
+def saved() -> list[str]:
+    """The ids of every card whose image is on this Pi."""
+    return [f"{name}:{unquote(path.stem)}" for name in GAMES
+            for path in sorted((web.CACHE / name / "images").glob("*")) if path.suffix != ".part"]
+
+
+def only_saved(refs: list[str], kinds: dict[str, tuple[str, ...]]) -> list[str]:
+    """The saved cards among these."""
+    wanted = set(refs)
+    unsure = set()  # games whose ids here do not say which printing or kind a card is
+    for name, game in GAMES.items():
+        if any(game.kind_unknown(ref.partition(":")[2]) for ref in refs
+               if ref.startswith(f"{name}:")):
+            unsure.add(name)
+    found = []
+    for ref in saved():
+        name = ref.partition(":")[0]
+        if ref in wanted:
+            found.append(ref)
+        elif name in unsure:
+            try:
+                if get_card(ref).kind in kinds.get(name, GAMES[name].kinds):
+                    found.append(ref)
+            except CatalogError:
+                continue
+    return found
+
+
 def get_image(card: Card) -> Image.Image:
     if not card.image_url:
         raise CatalogError(f"there is no image for {card.name} ({card.ref})")
@@ -85,11 +113,11 @@ def get_image(card: Card) -> Image.Image:
             image.load()
             return image.copy()
     except OSError as error:
-        path.unlink()  # damaged download; the next try fetches it again
+        path.unlink(missing_ok=True)  # damaged download; the next try fetches it again
         raise CatalogError(f"the image for {card.ref} was damaged: {error}") from error
 
 
 def _trim() -> None:
     images = sorted(web.CACHE.glob("*/images/*"), key=lambda p: p.stat().st_mtime)
     for old in images[:-MAX_IMAGES]:
-        old.unlink()
+        old.unlink(missing_ok=True)
