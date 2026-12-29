@@ -26,6 +26,7 @@
 - 📴 **Works offline.** Save cards ahead of time and it carries on without Wi-Fi.
 - 🛟 **Kind to the panel.** It rests between refreshes and always powers the panel down.
 - 🤝 **Kind to the card sites.** One image at a time, saved once, never asked for twice.
+- 🏠 **For personal use only.** Free to build, change and share, never to sell. See the [licence](#%EF%B8%8F-licence-and-small-print).
 
 ## 📑 Contents
 
