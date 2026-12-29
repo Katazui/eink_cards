@@ -8,7 +8,7 @@ Entries, as used in deck.toml and on the command line:
 Without a game (base1-4, set:base1), Pokemon is meant.
 """
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 from PIL import Image
@@ -72,10 +72,44 @@ def is_wanted(ref: str, card: Card, kinds: dict[str, tuple[str, ...]]) -> bool:
     return not game.kind_unknown(card_id) or card.kind in kinds.get(game.name, game.kinds)
 
 
+def saved_files() -> dict[str, Path]:
+    """Every card whose image is on this Pi, and the file it is in."""
+    return {f"{name}:{unquote(path.stem)}": path for name in GAMES
+            for path in sorted((web.CACHE / name / "images").glob("*")) if path.suffix != ".part"}
+
+
 def saved() -> list[str]:
     """The ids of every card whose image is on this Pi."""
-    return [f"{name}:{unquote(path.stem)}" for name in GAMES
-            for path in sorted((web.CACHE / name / "images").glob("*")) if path.suffix != ".part"]
+    return list(saved_files())
+
+
+def saved_among(entry: str) -> list[str]:
+    """The saved cards an entry stands for, of every kind."""
+    have = saved()
+    if entry == "all":
+        return have
+    game, kind, item = parse(entry)
+    if kind == "all":  # without the game's list: Magic's has names, not ids
+        return [ref for ref in have if ref.startswith(f"{game.name}:")]
+    ids = game.set_ids(item, game.kinds) if kind == "set" else [item]
+    wanted = {f"{game.name}:{card_id}".lower() for card_id in ids}
+    found = [ref for ref in have if ref.lower() in wanted]
+    if not found and kind == "card":
+        try:
+            wanted = get_card(entry).ref  # the id may be an older way to write it
+        except CatalogError:
+            return []
+        found = [ref for ref in have if ref == wanted]
+    return found
+
+
+def delete(refs: list[str]) -> int:
+    """Delete these cards' saved images. Returns the bytes this frees."""
+    files, freed = saved_files(), 0
+    for ref in refs:
+        freed += files[ref].stat().st_size
+        files[ref].unlink()
+    return freed
 
 
 def only_saved(refs: list[str], kinds: dict[str, tuple[str, ...]]) -> list[str]:

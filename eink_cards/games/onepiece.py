@@ -18,6 +18,7 @@ LISTS = "https://tcgcsv.com/tcgplayer/68"  # 68 is One Piece
 PAUSE = 0.1  # seconds between sets, as TCGCSV asks
 MISSING = 3  # more unreadable sets than this means the service is refusing us
 OLD_SETS = {"PROMO": "OPPR"}  # set ids from the service used before
+OLD_LISTS = ("index.json", "cards.json")  # that service's lists, in two versions of this
 RARITIES = {"L": "Leader", "C": "Common", "UC": "Uncommon", "R": "Rare", "SR": "Super Rare",
             "SEC": "Secret Rare", "TR": "Treasure Rare", "PR": "Promo", "P": "Promo"}
 
@@ -89,11 +90,12 @@ def _fetch() -> list[dict]:
     for name in missing:
         print(f"One Piece set left out for now: {name}", file=sys.stderr)
     # Pictures saved from the service used before say SAMPLE; let them be fetched again.
-    old = web.CACHE / "onepiece" / "lists" / "index.json"
-    if old.exists():
+    old = [web.CACHE / "onepiece" / "lists" / name for name in OLD_LISTS]
+    if any(path.exists() for path in old):
         for image in (web.CACHE / "onepiece" / "images").glob("*"):
             image.unlink(missing_ok=True)
-        old.unlink()
+        for path in old:
+            path.unlink(missing_ok=True)
     return _name(rows)
 
 
@@ -104,7 +106,7 @@ class OnePiece(Game):
     default_kinds = ("leader", "character")
 
     def _index(self) -> list[dict]:
-        return web.cached("onepiece/lists/cards", _fetch)
+        return web.cached("onepiece/lists/tcgcsv", _fetch)
 
     def card(self, card_id: str) -> Card:
         # An id whose ending is not known (a printing no longer listed, or an id from

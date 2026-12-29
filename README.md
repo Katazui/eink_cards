@@ -93,7 +93,13 @@ eink_cards download --list                   # the cards in your list
 eink_cards offline                           # how many are saved
 eink_cards offline on                        # use only saved cards
 eink_cards offline off
+eink_cards delete                            # how many are saved, by game
+eink_cards delete onepiece                   # delete the saved One Piece cards
+eink_cards delete pokemon:set:base1          # or one set, or a card by name or id
+eink_cards delete all                        # delete every saved card
 ```
+
+`delete` only frees space: your list and settings stay, and a deleted card is downloaded again the next time it comes up. (`remove` takes a card off your list, and `clear` blanks the panel.)
 
 `download` follows your settings for games, types and shuffle. If the connection drops during a slideshow, it shows saved cards until the connection is back, even with `offline` off.
 

@@ -607,17 +607,18 @@ def test_one_piece_leaves_out_a_set_that_cannot_be_read_but_not_many(web, monkey
     assert GAMES["onepiece"].all_ids(("character",)) == ["OP01-001", "OP01-002", "ST01-001"]
     assert "left out for now: Test" in capsys.readouterr().err
     # Being refused set after set is not saved as if it were the whole list.
-    (net.CACHE / "onepiece/lists/cards.json").unlink()
+    (net.CACHE / "onepiece/lists/tcgcsv.json").unlink()
     monkeypatch.setattr(onepiece, "MISSING", 1)
     gone.append("/2/")
     with pytest.raises(net.CatalogError, match="2 One Piece sets could not be read"):
         GAMES["onepiece"].all_ids(("character",))
 
 
-def test_one_piece_pictures_from_the_service_before_are_fetched_again(web):
-    old = net.CACHE / "onepiece/lists/index.json"  # its list, and a picture that says SAMPLE
+@pytest.mark.parametrize("name", ["index", "cards"])
+def test_one_piece_pictures_from_the_service_before_are_fetched_again(web, name):
+    old = net.CACHE / f"onepiece/lists/{name}.json"  # its list, and a picture that says SAMPLE
     picture = net.CACHE / "onepiece/images/OP01-001.jpg"
-    net.save(old, b"[]")
+    net.save(old, b'[{"id": "OP01-001"}]')  # fresh, and without what is needed now
     net.save(picture, b"old")
     other = net.CACHE / "pokemon/images/a-1.png"
     net.save(other, b"kept")
@@ -851,6 +852,29 @@ def test_offline_magic_cards_are_found_by_kind(deck_file, monkeypatch):
     assert catalog.saved() == ["magic:tst-1", "magic:tst-2"]
     names = catalog.expand("magic:all")
     assert catalog.only_saved(names, {"magic": ("creature",)}) == ["magic:tst-1"]
+
+
+def test_delete_removes_saved_cards_and_nothing_else(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    assert cli.main(["games", "all"]) == 0
+    assert cli.main(["download", "6", "--no-shuffle"]) == 0
+    before, deck_text = catalog.saved(), settings.DECK.read_text()
+    games = {ref.partition(":")[0] for ref in before}
+    assert len(before) == 6 and len(games) > 1
+    capsys.readouterr()
+    assert cli.main(["delete"]) == 0  # only says what there is
+    assert "onepiece" in capsys.readouterr().out and catalog.saved() == before
+    assert cli.main(["delete", before[0]]) == 0
+    assert catalog.saved() == before[1:]
+    assert cli.main(["delete", before[0]]) == 1  # no longer there
+    assert "none of those" in capsys.readouterr().err
+    game = before[-1].partition(":")[0]
+    assert cli.main(["delete", game]) == 0
+    left = catalog.saved()
+    assert left and not any(ref.startswith(f"{game}:") for ref in left)
+    assert cli.main(["delete", "all"]) == 0
+    assert catalog.saved() == [] and settings.DECK.read_text() == deck_text
+    assert list(net.CACHE.glob("*/lists/*"))  # the card lists are kept
 
 
 @pytest.mark.parametrize("count", ["0", "1001"])

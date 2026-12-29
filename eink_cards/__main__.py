@@ -34,6 +34,9 @@ EXAMPLES = """examples:
 
   eink_cards download 200            save 200 more cards for later
   eink_cards offline on              use only saved cards
+  eink_cards delete                  see how many cards are saved, by game
+  eink_cards delete onepiece         delete the saved One Piece cards
+  eink_cards delete all              delete every saved card
 
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
@@ -275,6 +278,33 @@ def _saved_summary() -> None:
           f"newest {catalog.MAX_IMAGES} kept)")
 
 
+def _delete(words: list[str], config: dict) -> None:
+    """Delete saved images, or say how many there are. Lists and deck.toml stay."""
+    if not words:
+        files = list(catalog.saved_files().items())
+        for game in GAMES.values():
+            sizes = [path.stat().st_size for ref, path in files
+                     if ref.startswith(f"{game.name}:")]
+            print(f"{game.name:12} {len(sizes):5} cards {sum(sizes) / 1e6:5.0f} MB  {game.title}")
+        print("\nDelete some with: eink_cards delete onepiece   (a game, a set such as "
+              "pokemon:set:base1,\na card's name or id, or all). Your list and settings stay.")
+        return
+    entries = pick.several(words, list(GAMES))
+    refs = list(dict.fromkeys(ref for entry in entries for ref in catalog.saved_among(entry)))
+    if not refs:
+        raise ValueError("none of those cards are saved on this Pi; see what is with: "
+                         "eink_cards delete")
+    freed = catalog.delete(refs)
+    print(f"Deleted {len(refs)} saved card{'s' * (len(refs) != 1)} ({freed / 1e6:.0f} MB). "
+          "They are downloaded again when they are next shown.")
+    _saved_summary()
+    if config["offline"] and not catalog.saved():
+        print("offline is on, and now nothing is saved. Save some with: eink_cards download 100"
+              "\nor go back to showing every card with: eink_cards offline off")
+    elif config["offline"]:
+        _apply()
+
+
 def _list_sets(args, games: list[str]) -> None:
     wanted = " ".join(args.name).lower()
     for game in (GAMES[name] for name in games):
@@ -395,6 +425,10 @@ def _parser(config: dict) -> argparse.ArgumentParser:
                                 help="save cards now, to show without a connection")
     ahead.add_argument("count", nargs="?", type=int, default=100,
                        help=f"how many more cards, up to {catalog.MAX_IMAGES} (default: 100)")
+    gone = commands.add_parser("delete", help="delete saved cards from this Pi, to free space")
+    gone.add_argument("what", nargs="*", metavar="WHAT",
+                      help="a game, a set such as pokemon:set:base1, a card's name or id, "
+                           "or all; leave out to see how many are saved")
     commands.add_parser("clear", parents=[look], help="blank the panel, for storage")
     find = commands.add_parser("search", parents=[game], help="find cards by name")
     find.add_argument("name", nargs="+")
@@ -502,6 +536,8 @@ def _run(args, config: dict) -> None:
                 break
     elif args.command == "download":
         _download(args, config)
+    elif args.command == "delete":
+        _delete(args.what, config)
     elif args.command == "slideshow":
         with _only_slideshow():
             _slideshow(args, config)
