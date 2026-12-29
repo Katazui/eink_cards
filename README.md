@@ -63,7 +63,7 @@ More in [without a connection](#-without-a-connection).
 
 ## 📑 Contents
 
-[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [On a battery](#-on-a-battery) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Leaving it on](#-leaving-it-on-all-the-time) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
+[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [On a battery](#-on-a-battery) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Fit and dither](#-fit-and-dither-in-pictures) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Leaving it on](#-leaving-it-on-all-the-time) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
 
 ## 🛒 What you need
 
@@ -353,11 +353,57 @@ eink_cards settings fit default              # back to the panel's own look
 
 `games`, `shuffle`, `flip` and `caption` also work on their own, such as `eink_cards flip off`. For one command only, add an option such as `--flip`, `--fit whole` or `--game onepiece`.
 
-`fit`, `background`, `dither` and `orientation` start with what suits the panel best; the 3.7" panel stretches cards to fill its screen. `.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
+`fit`, `background`, `dither` and `orientation` start with what suits the panel best; the 3.7" panel stretches cards to fill its screen. [Fit and dither, in pictures](#-fit-and-dither-in-pictures) shows what each choice does.
 
 The defaults are every card, shuffled, turned 180°, every 10 minutes.
 
 📝 Everything is stored in `deck.toml`, which you can also edit by hand. It is yours: it is made from `deck.example.toml` the first time, and updating the project never touches it.
+
+### 🎨 Fit and dither, in pictures
+
+These are previews of the built-in sample card, made by the same code that draws on the panel. A real panel is a little softer, and its colours here are estimates.
+
+**`fit` and `background`** decide how a card sits on a screen that is not the card's shape. Here on the 3.7" panel:
+
+![The sample card on the 3.7 inch panel four ways: whole on white, whole on black, cropped and stretched](docs/fits.png)
+
+| Fit | What you get |
+|---|---|
+| `whole` | The whole card in its own shape, with a band of `background` (white or black) where screen is left over. The only fit with room for a `caption`. |
+| `crop` | The screen filled, the card in its own shape, and the edges that do not fit cut off. |
+| `stretch` | The screen filled with the whole card, a little taller or wider than it really is. |
+
+**`dither`** decides where the dots go. A panel has only a few inks, so every shade in between is made of dots of the inks it has. Each picture has the whole screen on top and a part of it three times larger below.
+
+On four grays (the 3.7" panel):
+
+![The sample card on a 4-gray panel with each of the four dithers, and a part of each enlarged](docs/dither-grays.png)
+
+On black and white (the 3.52" panel), where the choice matters most:
+
+![The sample card on a black and white panel with each of the four dithers, and a part of each enlarged](docs/dither-mono.png)
+
+On six colours (the 4" panel):
+
+![The sample card on a 6-colour panel with each of the four dithers, and a part of each enlarged](docs/dither-colours.png)
+
+| Dither | How it looks |
+|---|---|
+| `floyd` | The finest grain and the smoothest shading, with a light speckle in pale flat areas. Every panel starts with it. |
+| `atkinson` | Leaves a little of each shade out, so bright areas stay clean and dark ones solid: more contrast, fewer faint tones. The slowest to work out, about 2.5 seconds on a Pi 3A+ against 0.3 for `floyd`. |
+| `bayer` | A regular woven pattern in place of scattered dots. |
+| `none` | No dots: every pixel becomes the nearest ink. The crispest text and outlines, but shading turns into flat bands, and a shade with no ink near it becomes another colour (the grays turn green on six colours). |
+
+To see them on a card of your own, on your own panel:
+
+```bash
+eink_cards show onepiece:OP01-001 --dither atkinson --out out/card.png   # one look, as a picture
+.venv/bin/python tools/compare_dithers.py onepiece:OP01-001              # every dither, in out/dithers.png
+.venv/bin/python tools/compare_fits.py onepiece:OP01-001                 # every fit, in out/fits.png
+eink_cards settings dither atkinson                                      # keep the one you like
+```
+
+Pictures of real cards are saved in `out/`, which stays on your computer and never goes into git.
 
 ## 🖥️ Supported panels
 
@@ -642,6 +688,7 @@ display.py               hands it to Waveshare's driver, waits its turn, powers 
 | `tools/test_pattern.py` | Shows every ink, to check wiring and shades |
 | `tools/preview_panels.py` | Saves the test card as each panel would show it |
 | `tools/compare_fits.py` | Saves whole, cropped and stretched versions side by side |
+| `tools/compare_dithers.py` | Saves every dither side by side, each with a part enlarged |
 | `tools/fetch_driver.py` | Downloads a panel's Waveshare driver, or `all` of them |
 
 [`CLAUDE.md`](CLAUDE.md) has the finer points, for people and for coding assistants.
