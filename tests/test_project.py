@@ -16,7 +16,7 @@ from PIL import Image
 from eink_cards import __main__ as cli
 from eink_cards import catalog, deck, display, pick, service, settings, web as net
 from eink_cards.dither import dither
-from eink_cards.games import GAMES, SHOWN, magic, onepiece, pokemon
+from eink_cards.games import GAMES, SHOWN, lorcana, magic, pokemon
 from eink_cards.panels import CHOICES, PANELS, WHITE, Look
 from eink_cards.render import compose, render, to_frame
 from eink_cards.sample import LINES, sample_card
@@ -530,6 +530,22 @@ def yugioh_answer(url):
             "meta": {"rows_remaining": 1 - offset, "next_page_offset": offset + 1}}
 
 
+def lorcana_answer(url):
+    if url.endswith("/sets"):
+        return {"results": [{"code": "1", "name": "First Tale"}, {"code": "P1", "name": "Promos"}]}
+
+    def card(number, name, version, kinds, rarity="Super_rare", picture=True):
+        uris = {"digital": {"large": f"https://img/large/{number}.avif?1"}} if picture else None
+        return {"collector_number": number, "name": name, "version": version, "type": kinds,
+                "rarity": rarity, "lang": "en", "image_uris": uris}
+
+    if "/sets/1/" in url:
+        return [card("1", "Mouse", "Brave Tailor", ["Character"]),
+                card("2", "A Tune", None, ["Action", "Song"]),
+                card("3", "No Picture", None, ["Character"], picture=False)]
+    return [card("7", "Mouse", "Guest", ["Character"], "Promo")]
+
+
 def magic_answer(url):
     def card(number, name, kind, **image):
         return {"set": "tst", "set_name": "Test", "collector_number": number, "name": name,
@@ -563,6 +579,8 @@ def web(monkeypatch, tmp_path):
             return png.getvalue()
         if "ygoprodeck" in url:
             return json.dumps(yugioh_answer(url)).encode()
+        if "lorcast" in url:
+            return json.dumps(lorcana_answer(url)).encode()
         if "scryfall" in url:
             return json.dumps(magic_answer(url)).encode()
         if "static.dotgg" in url:
@@ -584,6 +602,7 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(catalog, "keep", 1000)
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
+    monkeypatch.setattr(lorcana, "PAUSE", 0)
     return calls
 
 
@@ -697,7 +716,7 @@ def test_entries_for_every_game_expand_without_repeats(web):
     assert deck.expand(["a-3", "pokemon:set:a", "set:a", "onepiece:ST01-001"]) == [
         "pokemon:a-3", "pokemon:a-1", "onepiece:ST01-001"]
     everything = deck.expand(["all"])
-    assert len(everything) == 10 and {ref.split(":")[0] for ref in everything} == set(GAMES)
+    assert len(everything) == 13 and {ref.split(":")[0] for ref in everything} == set(GAMES)
     with pytest.raises(ValueError):
         deck.expand([])
 
@@ -718,6 +737,24 @@ def test_kinds_limit_sets_and_games_but_not_single_cards(web, monkeypatch):
 def test_every_game_has_sensible_kinds():
     for game in GAMES.values():
         assert game.default_kinds and set(game.default_kinds) < set(game.kinds)
+
+
+def test_lorcana_reads_each_set_once_and_asks_for_pictures_the_pi_can_open(web):
+    game = GAMES["lorcana"]
+    assert game.all_ids(game.kinds) == ["1-1", "1-2", "P1-7"]  # none without a picture
+    assert game.all_ids(game.default_kinds) == ["1-1", "P1-7"]
+    assert game.set_ids("p1", game.kinds) == ["P1-7"]
+    assert game.search("mouse") == [("1-1", "Mouse - Brave Tailor", "First Tale"),
+                                    ("P1-7", "Mouse - Guest", "Promos")]
+    assert [(item.id, item.name, item.count) for item in game.sets()] == [
+        ("1", "First Tale", 2), ("P1", "Promos", 1)]
+    card = catalog.get_card("lorcana:1-1")
+    assert card.lines() == ["Mouse - Brave Tailor", "First Tale · 1", "Super rare"]
+    assert len(web) == 3  # the sets, then each set once
+    assert card.image_url == "https://img/full/1.jpg?1"  # not the AVIF one in the list
+    assert catalog.get_image(card).size == (600, 825)
+    with pytest.raises(net.CatalogError, match="no Lorcana card"):
+        game.card("1-3")
 
 
 def test_yugioh_reads_every_page_once(web):
@@ -990,6 +1027,45 @@ def test_slideshow_uses_saved_cards_when_the_connection_drops(deck_file, monkeyp
     shown = re.findall(r"\((onepiece:[^)]+)\)", capsys.readouterr().out)
     assert len(shown) == 6 and set(shown) == {"onepiece:OP01-001", "onepiece:OP01-002"}
     assert waits == [600] * 6
+    assert cli.main(["next"]) == 0  # one card by hand falls back too
+    # Both saved cards come up before either repeats, round after round.
+    config = settings.load()
+    args = cli._parser(config).parse_args(["slideshow"])
+    cards, spare = cli._cards(args, config), []
+    capsys.readouterr()
+    for _ in range(6):
+        assert cli._show_saved(cards, spare, args, config)
+    shown = re.findall(r"\((onepiece:[^)]+)\)", capsys.readouterr().out)
+    assert all(set(shown[at:at + 2]) == {"onepiece:OP01-001", "onepiece:OP01-002"}
+               for at in (0, 2, 4))
+
+
+def test_slideshow_goes_back_to_every_card_when_the_connection_returns(deck_file, web,
+                                                                       monkeypatch, capsys):
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["show", "onepiece:OP01-001"]) == 0
+    deck.expand(["pokemon:all", "onepiece:all"], settings.kinds(settings.load()))
+    capsys.readouterr()
+    good, waits = net.download, []
+
+    def download(url):
+        if len(waits) < 2:  # no connection for the first two cards
+            raise net.Unreachable("no network")
+        return good(url)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 8:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(net, "download", download)
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    assert cli.main(["slideshow"]) == 130
+    shown = re.findall(r"\((\w+:[^)]+)\)", capsys.readouterr().out)
+    assert shown[:2] == ["onepiece:OP01-001"] * 2  # the only saved card, meanwhile
+    assert len(set(shown[2:])) > 1  # and then the others again, saved or not
+    # A card that is already saved is not downloaded a second time.
+    assert sum("OP01-001.webp" in url for url in web) == 1
 
 
 def test_slideshow_slows_down_when_card_after_card_fails(deck_file, monkeypatch):

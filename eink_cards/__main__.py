@@ -209,6 +209,7 @@ def _slideshow(args, config: dict) -> None:
         raise ValueError(f"--minutes must be at least {least:g} to protect the panel")
     cards = _cards(args, config)
     ref, failed = None, 0
+    spare: list[str] = []  # saved cards still to come while there is no connection
     while True:
         # Shuffle again for every round.
         for ref in (_shuffled(cards, ref, _balanced(args, config))[1]
@@ -217,8 +218,10 @@ def _slideshow(args, config: dict) -> None:
                 if not _show_card(ref, args, config):
                     continue
             except web.Unreachable as error:
+                # Every card asks the network first, so the show is back to normal
+                # with the first card after the connection returns.
                 print(f"No connection for {ref}: {error}", file=sys.stderr)
-                if not _show_saved(cards, args, config):
+                if not _show_saved(cards, spare, args, config):
                     time.sleep(30)
                     continue
             except CatalogError as error:
@@ -232,15 +235,25 @@ def _slideshow(args, config: dict) -> None:
             time.sleep(args.minutes * 60)
 
 
-def _show_saved(cards: list[str], args, config: dict) -> bool:
-    """Show some saved card while there is no connection. False if there is none."""
-    current = _state().get("current")
-    choices = [ref for ref in catalog.only_saved(cards, settings.kinds(config)) if ref != current]
-    try:
-        return bool(choices) and _show_card(random.choice(choices), args, config)
-    except CatalogError as error:
-        print(f"Could not use a saved card: {error}", file=sys.stderr)
-        return False
+def _show_saved(cards: list[str], spare: list[str], args, config: dict) -> bool:
+    """Show the next saved card while there is no connection. False if there is none.
+
+    `spare` holds the saved cards still to come, so each is shown once before any
+    repeats, shuffled like the slideshow itself. It is filled again when empty.
+    """
+    if not spare:
+        saved = catalog.only_saved(cards, settings.kinds(config))
+        if saved and args.shuffle:
+            saved = _shuffled(saved, _state().get("current"), _balanced(args, config))[1]
+        spare += saved
+    while spare:
+        ref = spare.pop(0)
+        try:
+            if _show_card(ref, args, config):
+                return True
+        except CatalogError as error:  # deleted since, or damaged
+            print(f"Could not use the saved card {ref}: {error}", file=sys.stderr)
+    return False
 
 
 def _download(args, config: dict) -> None:
@@ -568,9 +581,15 @@ def _run(args, config: dict) -> None:
         _show_card(current, args, config)
     elif args.command == "next":
         cards = _cards(args, config)
-        for _ in range(100):
-            if _show_card(_next_card(cards, args.shuffle, _balanced(args, config)), args, config):
-                break
+        try:
+            for _ in range(100):
+                if _show_card(_next_card(cards, args.shuffle, _balanced(args, config)),
+                              args, config):
+                    break
+        except web.Unreachable as error:
+            print(f"No connection: {error}", file=sys.stderr)
+            if not _show_saved(cards, [], args, config):
+                raise
     elif args.command == "download":
         _download(args, config)
     elif args.command == "delete":

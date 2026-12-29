@@ -17,6 +17,7 @@ games = ["pokemon", "onepiece"]
 # onepiece_kinds = ["leader", "character"]
 # magic_kinds = ["creature", "planeswalker"]
 # yugioh_kinds = ["monster"]
+# lorcana_kinds = ["character"]
 
 # "all" shows every card of those games, "list" only the cards below
 source = "all"
