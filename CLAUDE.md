@@ -13,6 +13,7 @@ The project is public and used by people who are new to the Pi. Error messages s
 .venv/bin/python -m pytest -q                       # all tests; no panel or network needed
 .venv/bin/python -m pytest -q -k red_panel_layers   # one test
 .venv/bin/python tools/doctor.py                    # is this Pi ready?
+eink_cards battery                                  # a PiSugar's charge, if one is fitted
 .venv/bin/python tools/preview_panels.py            # test card on every panel, into out/
 .venv/bin/python tools/refresh_charts.py             # redraw the README's refresh charts in docs/
 eink_cards show sample --out out/x.png   # offline preview
@@ -45,6 +46,9 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - **A panel's name is usually its driver's.** Yellow (C) panels share the driver of the red (B) panel, so they set `Panel.driver`; use `Panel.module` for the file. Drivers that Waveshare keeps outside its main library are listed in `ELSEWHERE` in `tools/fetch_driver.py`.
 - **Three drivers are left out on purpose**: `epd4in2b_V2` and `epd4in2b_V2_old` need Waveshare's compiled library, and `epd3in97g` sends a fraction to the SPI bus in `init()`. The 10.85" and 13.3" (E) have their own `epdconfig.py`.
 - **Orientation** is applied after dithering, by rotating the indexes.
+- **A PiSugar battery is optional** and read in `battery.py`, straight from I2C with the registers of PiSugar's own power manager and I2C datasheet; its daemon is not needed. `smbus2` is imported only when a battery is asked for, so nobody else needs it or I2C. The slideshow notes a reading with each card in `cache/battery.json`, and `battery.rate` works out the use from the latest stretch unplugged. Reading is seen working on a PiSugar 3 (firmware 1.0.0); the PiSugar 2 code is not.
+- **A PiSugar 3's button** is watched by `_rest` during the slideshow's wait (`battery.presses`, once a second, only when that board was read). One press ends the wait; two draw `status.py`'s screen, and the card returns after `Panel.cooldown`. Both are drawn by `show()`, so the cooldown holds: the status cannot be a 15-second popup, because that would be two refreshes inside the cooldown.
+- **`powersave`** (PiSugar 3 only) switches the Pi off after each card: `_power_off` sets the board's time to wake at, then asks for `systemctl poweroff`. The parts that need root are in `tools/pisugar_power.py`, installed as a copy by `tools/powersave_setup.sh`: the last step of shutting down cuts the board's output (firmware 1.0.0 has no delayed cut, and a halted Pi that still has power cannot be woken), and a unit takes the time from the board's clock at start, because the Pi has no clock and the panel's cooldown is counted by it. The board's clock is kept in UTC and set whenever the Pi has the time from the internet.
 
 ## Constraints
 
@@ -53,6 +57,7 @@ Driver tests are skipped for panels whose driver has not been fetched. After cha
 - `epd.sleep()` must always run after drawing, and power must be cut on errors. `display.send()` does both. It always calls `module_exit(cleanup=True)` itself, because four drivers' `sleep()` leaves the power on.
 - A loaded driver holds the panel's GPIO pins, and two programs cannot hold them at once. So `show()` imports the driver only inside its turn, and `send()` lets the pins go and forgets the module afterwards. Without that, the slideshow would keep every other command out. This has not been tried on hardware yet with the slideshow and a second command together.
 - The time limit for a refresh grows with the panel, since some drivers send one byte at a time.
+- A Pi that switches itself off must always leave a way back in. `_power_off` keeps it on with the charger plugged in, with someone logged in, and for `GRACE` after a person switched it on (`battery.woke_itself` tells), and never switches off unless the board confirmed the time to wake at. Do not weaken any of these.
 - `setup.sh` must never start drawing with a guessed panel. Driving a panel as another model is the likeliest way for a newcomer to get a bad result.
 - Images are fetched one at a time, as they are shown or by `download`, which is paced (one a second) and limited to the `keep` setting, 1000 unless an owner raises it on their own Pi. Keep that default and the pace, and do not add a faster or automatic way to copy a whole catalogue: it is copyrighted art on free services.
 - `web.offline` stops all network use. Without it, a lost connection raises `Unreachable` and the slideshow falls back to saved cards.

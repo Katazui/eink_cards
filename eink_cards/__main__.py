@@ -12,7 +12,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import catalog, deck, pick, sample, service, settings, web
+from . import battery, catalog, deck, pick, sample, service, settings, status, web
+from .battery import BatteryError
 from .display import DisplayError, has_driver, show
 from .games import GAMES
 from .panels import CHOICES, PANELS, get_panel
@@ -42,6 +43,10 @@ EXAMPLES = """examples:
   eink_cards clear                   blank the panel before storing it
   eink_cards clear --times 5         fade an old picture that will not go away
 
+  eink_cards status                  battery, Wi-Fi and settings, on the panel
+  eink_cards battery                 how full the battery is, with a PiSugar fitted
+  eink_cards powersave on            on a battery, switch the Pi off between cards
+
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
   eink_cards settings night 9pm-9am  change cards less often at night
@@ -57,8 +62,10 @@ Use "eink_cards COMMAND --help" for a command's options.
 """
 SWITCHES = {"shuffle": "random order", "flip": "turn cards upside down",
             "caption": "show the name, set and rarity",
-            "offline": "show only cards saved on this Pi"}
+            "offline": "show only cards saved on this Pi",
+            "powersave": "on a battery, switch the Pi off between cards"}
 STATE = "state.json"
+GRACE = 600  # seconds the Pi stays on after a person switched it on, to log in
 MAX_CLEARS = 10  # more white refreshes than this fade nothing further
 
 
@@ -162,7 +169,7 @@ def _show_card(ref: str, args, config: dict) -> bool:
     print(f"{card.name} ({card.ref})", flush=True)
     _draw(image, card.lines(), args, config, GAMES[card.game].unaltered)
     if not args.out:
-        _remember(_state() | {"current": card.ref})
+        _remember(_state() | {"current": card.ref, "name": card.name})
     return True
 
 
@@ -211,6 +218,8 @@ def _slideshow(args, config: dict) -> None:
         raise ValueError(f"--minutes must be at least {least:g} to protect the panel")
     cards = _cards(args, config)
     ref, failed = None, 0
+    # Asked now, because setting the next time to wake at replaces this one.
+    planned = config["powersave"] and battery.woke_itself(time.monotonic())
     spare: list[str] = []  # saved cards still to come while there is no connection
     while True:
         # Shuffle again for every round.
@@ -234,7 +243,65 @@ def _slideshow(args, config: dict) -> None:
                 failed += 1
                 continue
             failed = 0
-            time.sleep(_wait(args.minutes, config))
+            wait = _wait(args.minutes, config)
+            reading = battery.note()  # None without a battery
+            if config["powersave"] and reading and not args.out:
+                _power_off(reading, wait, planned)
+            _rest(wait, reading, ref, args, config)  # cut short if the Pi is switching off
+
+
+def _rest(wait: float, reading, ref: str, args, config: dict) -> None:
+    """Wait for the next card, watching a PiSugar 3's button.
+
+    One press ends the wait. Two show the status; the card comes back once the panel
+    has rested, unless the next card is due first. Everything is drawn through
+    show(), so the panel always gets its rest.
+    """
+    if not reading or reading.model != battery.WAKES:
+        time.sleep(wait)
+        return
+    back, status_up = 0, False  # seconds until the card returns
+    time.sleep(wait % 1)
+    for _ in range(int(wait)):
+        time.sleep(1)
+        presses = battery.presses()
+        if presses == 1:
+            print("Button pressed: on to the next card", flush=True)
+            return
+        if presses == 2 and not status_up:  # asking again would only redraw it
+            print("Button pressed twice: showing the status", flush=True)
+            _status(args, config)
+            back, status_up = get_panel(args.panel).cooldown, True
+        elif back:
+            back -= 1
+            if not back:
+                status_up = False
+                try:
+                    _show_card(ref, args, config)
+                except CatalogError as error:
+                    print(f"Could not bring {ref} back: {error}", file=sys.stderr)
+
+
+def _power_off(reading, wait: float, planned: bool) -> None:
+    """Switch the Pi off until the next card is due, if that is safe.
+
+    It stays on with the charger plugged in, while someone is logged in, and for
+    the first minutes after a person switched it on, so there is always a way in.
+    """
+    if (reading.model != battery.WAKES or reading.plugged or service.logged_in()
+            or not (planned or time.monotonic() > GRACE)):
+        return
+    try:
+        if service.clock_is_right():
+            battery.set_clock(time.gmtime())
+        battery.wake_in(wait)
+    except BatteryError as error:
+        print(f"Staying on: {error}", file=sys.stderr)
+        return
+    print(f"Switching off for {wait / 60:.0f} minutes, until the next card", flush=True)
+    if not service.power_off():
+        print("Staying on: the Pi could not be switched off. Run tools/powersave_setup.sh",
+              file=sys.stderr)
 
 
 def _wait(minutes: float, config: dict) -> float:
@@ -336,6 +403,34 @@ def _delete(words: list[str], config: dict) -> None:
         _apply()
 
 
+def _hours(hours: float) -> str:
+    return f"{hours / 24:.1f} days" if hours >= 48 else f"{hours:.1f} hours"
+
+
+def _battery() -> None:
+    reading = battery.note() or battery.read()  # read() says what is wrong
+    print(reading)
+    used = battery.rate(battery.log())
+    if not used:
+        print("No estimate yet of how long it lasts. The slideshow notes the battery with "
+              "each card,\nand can tell after an hour or so unplugged.")
+    elif reading.plugged:
+        print(f"When last on battery it used about {used:.1f}% an hour, so a full charge "
+              f"lasts about {_hours(100 / used)}.")
+    else:
+        print(f"It is using about {used:.1f}% an hour, so about "
+              f"{_hours(reading.percent / used)} are left.")
+
+
+def _status(args, config: dict) -> None:
+    """Draw the battery, Wi-Fi and settings on the panel, and print them."""
+    panel = get_panel(args.panel)
+    facts = status.gather(config, _state())
+    print("\n".join(facts.lines()), flush=True)
+    picture = status.draw(facts, canvas_size(panel, _look(args, config).orientation))
+    _output(to_frame(picture, panel, "none", args.flip), args.out)
+
+
 def _clear(args, config: dict) -> None:
     """Blank the panel. Several times over fades a picture that was left on for long."""
     panel = get_panel(args.panel)
@@ -406,10 +501,27 @@ def _change(name: str, words: list[str]) -> None:
         _saved_summary()
         if words == ["on"] and not catalog.saved():
             raise ValueError("save some cards first with: eink_cards download 100")
+    if name == "powersave" and words == ["on"]:
+        if battery.read().model != battery.WAKES:
+            raise ValueError("powersave needs a PiSugar 3, the one that can switch the Pi "
+                             "back on by itself")
+        if not service.can_power_off():
+            raise ValueError("one step first, which asks for your password: "
+                             "tools/powersave_setup.sh")
     if words:
         settings.change(name, words)
     value = {row[0]: row[1] for row in settings.table(settings.load())}[name]
     print(f"{name} is {value}" if words else f"{name} is {value} (can be: {settings.options(name)})")
+    if name == "powersave" and words == ["on"]:
+        print("On its battery, the Pi now switches off after each card and back on for the "
+              "next.\nTo get in: plug in the charger, or press the PiSugar's button (short, "
+              "then long)\nand log in within 10 minutes. It stays on while plugged in or "
+              "while you are logged in.")
+    elif name == "powersave" and words:
+        try:
+            battery.no_wake()
+        except BatteryError:
+            pass  # no board to tell
     if name == "panel" and words and not has_driver(get_panel(value)):
         print(f"Now get its driver with: .venv/bin/python tools/fetch_driver.py {value}")
     if words and not _apply() and name in (*CHOICES, "flip", "caption"):
@@ -511,6 +623,9 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     auto = commands.add_parser("autostart", help="start the slideshow with the Pi: on or off")
     auto.add_argument("value", nargs="?", choices=("on", "off"), help="leave out to see it")
     commands.add_parser("restart", help="start the background slideshow again")
+    commands.add_parser("status", parents=[look],
+                        help="show the battery, Wi-Fi and settings on the panel")
+    commands.add_parser("battery", help="how full a PiSugar battery is, and how long it lasts")
     panels = commands.add_parser("panels", help="list supported panels")
     panels.add_argument("text", nargs="*", help="only panels with this in their name or "
                         "description, such as 7.5 or red")
@@ -541,6 +656,10 @@ def _run(args, config: dict) -> None:
         print("\nChoose with: eink_cards kinds pokemon pokemon supporter   (or all, or default)")
     elif args.command == "autostart":
         _autostart(args.value)
+    elif args.command == "battery":
+        _battery()
+    elif args.command == "status":
+        _status(args, config)
     elif args.command == "restart":
         if not service.apply_changes():
             raise ValueError("no slideshow is running in the background; start one with: "
@@ -625,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
             _run(args, config)
         else:
             parser.print_help()
-    except (CatalogError, DisplayError, ServiceError, ValueError, OSError) as error:
+    except (BatteryError, CatalogError, DisplayError, ServiceError, ValueError, OSError) as error:
         # OSError covers a full card, a file that may not be written, and the like.
         print(f"Error: {error}", file=sys.stderr)
         return 1

@@ -63,7 +63,7 @@ More in [without a connection](#-without-a-connection).
 
 ## 📑 Contents
 
-[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Leaving it on](#-leaving-it-on-all-the-time) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
+[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [On a battery](#-on-a-battery) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Leaving it on](#-leaving-it-on-all-the-time) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
 
 ## 🛒 What you need
 
@@ -207,6 +207,51 @@ journalctl --user -u eink_cards -n 20        # what it has been doing
 
 Other commands still work while it runs, and it picks up changed settings by itself.
 
+### 🔋 On a battery
+
+A [PiSugar](https://www.pisugar.com) battery board under the Pi lets it run without a cable, and carries on when the power is cut. Fit it with the Pi switched off, turn on I2C (how the board reports) once, and ask:
+
+```bash
+sudo raspi-config nonint do_i2c 0            # once
+eink_cards battery
+```
+
+```
+PiSugar 3: 78% full, 3.98 V, on battery, 31°C
+It is using about 8.0% an hour, so about 9.8 hours are left.
+```
+
+The slideshow notes the battery with each card, so the estimate is measured on your own Pi and appears after an hour or so unplugged. The PiSugar 2 and 3 are read (the S models cannot report). Reading the battery and the button have been seen working on a PiSugar 3; the PiSugar 2 has not been tried.
+
+With a PiSugar 3, its button works the slideshow:
+
+- **One press** skips to the next card.
+- **Two presses** show the status: battery, Wi-Fi, the card being shown and your main settings. The card comes back by itself.
+- **A long press** is the PiSugar's own power switch, and cuts the power at once.
+
+The panel still gets its 3 minutes of rest between pictures, so **a press can take up to 3 minutes to show**: soon after a card, it takes effect when the rest is up. The status then stays for 3 minutes. `eink_cards status` shows the same screen from the command line, and `eink_cards status --out out/status.png` saves it as a picture.
+
+#### 💤 Off between cards
+
+Left on, a Pi 3A+ empties a 5000 mAh battery in about half a day, nearly all of it spent waiting. A PiSugar 3 has a clock that can switch the Pi on, so the Pi can show a card, switch itself off, and be woken for the next one:
+
+```bash
+tools/powersave_setup.sh                     # once; asks for your password
+eink_cards powersave on
+eink_cards powersave off
+tools/powersave_setup.sh remove              # take the setup step back out
+```
+
+Each card then costs about a minute of power instead of the whole wait, so the longer the gap between cards, the longer a charge lasts. `eink_cards offline on` makes each wake shorter still, since nothing waits for Wi-Fi.
+
+The Pi is off most of the time, so there are three ways to get back in:
+
+- 🔌 **Plug in the charger.** It switches on and stays on for as long as it is plugged in.
+- 🔘 **Press the PiSugar's button** (short, then long). It stays on for 10 minutes, and for as long as you are then logged in.
+- 👤 **Stay logged in.** It never switches off under someone who is logged in.
+
+⚠️ This part is new and has not yet been seen through a full night on a real board, so try it first with the charger within reach. The setup step lets your user switch the Pi off without a password, cuts the PiSugar's power once the Pi has shut down, and takes the time from the PiSugar's clock when the Pi starts.
+
 ## 📋 Your list
 
 Every card is shown by default. To show only your own list, run `eink_cards settings source list`.
@@ -279,6 +324,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `night` | hours when cards change less often, such as `21:00-09:00` or `9pm-9am`, or `off` |
 | `night_minutes` | minutes between cards in those hours |
 | `keep` | how many saved cards to keep before the oldest are deleted, or `all` |
+| `powersave` | `on` switches the Pi off between cards, with a [PiSugar 3 battery](#-off-between-cards) |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
 | `caption` | `on` adds the name, set and rarity to a whole card |
@@ -508,6 +554,7 @@ Start here. It checks SPI, permissions, libraries and the driver, and says how t
 | Shades or colours look off | Compare with `tools/test_pattern.py`, and see [share the best look](#share-the-best-look-for-your-panel). |
 | `a slideshow is already running` | It started with the Pi. Stop it with `eink_cards autostart off`. |
 | `eink_cards: command not found` | Log out and in again, or use `bin/eink_cards` from the project folder. |
+| `no PiSugar answered` | Switch the Pi off and seat the battery board again: its gold pins must touch the underside of the pin header. |
 | `deck.toml has a mistake` | A slip while editing by hand. The message says where. To start over, delete `deck.toml`. |
 
 ### 🔄 Updating

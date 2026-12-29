@@ -16,10 +16,10 @@ from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
-SWITCHES = ("shuffle", "balance", "offline", "flip", "caption")
+SWITCHES = ("shuffle", "balance", "offline", "flip", "caption", "powersave")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
             "minutes": 10, "night": "off", "night_minutes": 30, "keep": 1000, "flip": True, "cards": [],
-            "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
+            "caption": False, "powersave": False} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
     "panel": "the connected e-ink panel",
@@ -32,6 +32,7 @@ ABOUT = {
     "night": "hours when cards change less often",
     "night_minutes": "time between cards in those hours",
     "keep": "how many saved cards to keep",
+    "powersave": "on a battery, switch the Pi off between cards",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
     "fit": "how a card fills the screen",

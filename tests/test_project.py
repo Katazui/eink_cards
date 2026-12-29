@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 
 from eink_cards import __main__ as cli
-from eink_cards import catalog, deck, display, pick, service, settings, web as net
+from eink_cards import battery, catalog, deck, display, pick, service, settings, web as net
 from eink_cards.dither import dither
 from eink_cards.games import GAMES, SHOWN, lorcana, magic, pokemon
 from eink_cards.panels import CHOICES, PANELS, WHITE, Look
@@ -150,6 +150,8 @@ def system(monkeypatch, tmp_path):
 
     monkeypatch.setattr(service, "_run", run)
     monkeypatch.setattr(service, "UNIT", tmp_path / "unit" / service.NAME)
+    monkeypatch.setattr(battery, "DEVICE", tmp_path / "no-i2c")  # nor a real battery
+    monkeypatch.setattr(service, "HOOK", tmp_path / "no-hook")
     return calls
 
 
@@ -1388,3 +1390,248 @@ def test_the_readme_charts_match_the_settings():
     for name, text in tool.charts().items():
         with open(f"{root}/docs/{name}", encoding="utf-8") as file:
             assert file.read() == text, f"run tools/refresh_charts.py to redraw docs/{name}"
+
+
+# --- A PiSugar battery, pretended ------------------------------------------
+
+@pytest.fixture
+def pisugar(monkeypatch, tmp_path):
+    """A pretend I2C bus. `boards` holds {address: {register: value}}."""
+    boards = {0x57: {0x22: 0x0F, 0x23: 0x8C, 0x2A: 78, 0x02: 0x00, 0x04: 71}}  # 3980 mV, 31 C
+    now = types.SimpleNamespace(time=1_000_000.0, boards=boards, closed=0)
+
+    class Bus:
+        def read_byte_data(self, address, register):
+            try:
+                return now.boards[address][register]
+            except KeyError:
+                raise OSError("nothing answers") from None
+
+        def write_byte_data(self, address, register, value):
+            now.boards[address][register] = value
+
+        def close(self):
+            now.closed += 1
+
+    (tmp_path / "i2c-1").touch()
+    monkeypatch.setattr(battery, "DEVICE", tmp_path / "i2c-1")
+    monkeypatch.setattr(battery, "_open", Bus)
+    monkeypatch.setattr(battery.time, "time", lambda: now.time)
+    monkeypatch.setattr(net, "CACHE", tmp_path / "cache")
+    return now
+
+
+def test_battery_reads_each_pisugar_and_lets_the_bus_go(pisugar):
+    assert str(battery.read()) == "PiSugar 3: 78% full, 3.98 V, on battery, 31°C"
+    pisugar.boards[0x57][0x02] = 0x80
+    assert battery.read().plugged
+    # The larger PiSugar 2 reports volts only: 2600 mV + 0x1234 * 0.26855 mV.
+    pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x12, 0xDD: 0x1F}}
+    reading = battery.read()
+    assert (reading.model, reading.plugged) == ("PiSugar 2 Plus", True)
+    assert reading.volts == pytest.approx(3.851, abs=0.001) and 77 < reading.percent < 88
+    pisugar.boards = {0x75: {0xA2: 0x34, 0xA3: 0x12, 0x55: 0x00}}
+    assert (battery.read().model, battery.read().plugged) == ("PiSugar 2", False)
+    assert pisugar.closed == 5
+
+
+def test_battery_says_what_to_do_when_it_cannot_be_read(pisugar, monkeypatch, capsys):
+    # A clock module's memory chip answers at the PiSugar 3's address too.
+    pisugar.boards = {0x57: dict.fromkeys(range(256), 0xFF)}
+    assert cli.main(["battery"]) == 1
+    assert "no PiSugar answered" in capsys.readouterr().err
+
+    def missing():
+        raise ImportError
+
+    monkeypatch.setattr(battery, "_open", missing)
+    assert cli.main(["battery"]) == 1
+    assert "apt-get install python3-smbus2" in capsys.readouterr().err
+    battery.DEVICE.unlink()
+    assert cli.main(["battery"]) == 1
+    assert "raspi-config nonint do_i2c 0" in capsys.readouterr().err
+    assert battery.note() is None and battery.log() == []
+
+
+def test_battery_estimate_comes_from_the_latest_stretch_unplugged(pisugar, capsys):
+    def at(hours, percent, plugged=False):
+        pisugar.time = 1_000_000 + hours * 3600
+        pisugar.boards[0x57] |= {0x2A: percent, 0x02: 0x80 if plugged else 0}
+        assert cli.main(["battery"]) == 0
+        return capsys.readouterr().out
+
+    assert "No estimate yet" in at(0, 100, plugged=True)
+    assert "No estimate yet" in at(1, 100)
+    assert "No estimate yet" in at(1.25, 98)  # too little used, for too short a time
+    assert "about 8.0% an hour, so about 11.5 hours are left" in at(2, 92)
+    assert "about 8.0% an hour, so about 10.5 hours are left" in at(3, 84)
+    # Plugged in, it still knows how long a full charge lasted.
+    assert "a full charge lasts about 12.5 hours" in at(3.5, 90, plugged=True)
+    # Off for a day and charged meanwhile: the old stretch says nothing about the new.
+    assert "No estimate yet" in at(30, 100)
+    assert "about 2.0% an hour, so about 2.0 days are left" in at(32, 96)
+    assert len(battery.log()) == 8
+
+
+def test_slideshow_notes_the_battery_with_each_card(deck_file, pisugar, monkeypatch):
+    def sleep(_seconds):
+        if len(battery.log()) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["slideshow"]) == 130
+    assert battery.log() == [[1_000_000, 78, False]] * 2
+
+
+@pytest.fixture
+def unattended(pisugar, system, monkeypatch):
+    """A PiSugar 3 on its battery, set up to switch off, with nobody logged in."""
+    answers = {"who": "", "timedatectl": "yes"}
+
+    def run(*command):
+        system.append(" ".join(command))
+        return True, answers.get(command[0], "")
+
+    monkeypatch.setattr(service, "_run", run)
+    service.HOOK.touch()
+    # The board's clock says 23:59:50, with no time to wake at yet.
+    pisugar.boards[0x57] |= {0x02: 0x68, 0x35: 0x23, 0x36: 0x59, 0x37: 0x50, 0x40: 0, 0x45: 0, 0x46: 0, 0x47: 0}
+    monkeypatch.setattr(cli.time, "monotonic", lambda: 5000.0)
+    return answers
+
+
+def test_powersave_sets_the_time_to_wake_before_switching_off(unattended, pisugar, system, capsys):
+    reading = battery.read()
+    unattended["timedatectl"] = "no"  # the Pi has not been told the time, so the board keeps its own
+    cli._power_off(reading, 180, False)
+    board = pisugar.boards[0x57]
+    # Three minutes after 23:59:50 is past midnight, on every day, and plugging in wakes it too.
+    assert [board[r] for r in (0x45, 0x46, 0x47, 0x44)] == [0x00, 0x02, 0x50, 0x7F]
+    assert board[0x40] & 0x80 and board[0x02] & 0x10 and board[0x02] & 0x20
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff"
+    assert "Switching off for 3 minutes" in capsys.readouterr().out
+    # When the Pi knows the time, the board's clock is set first, in UTC.
+    unattended["timedatectl"] = "yes"
+    cli._power_off(reading, 180, False)
+    assert board[0x31] == battery._bcd(time.gmtime().tm_year % 100)
+
+
+@pytest.mark.parametrize("why", ["plugged", "logged in", "just switched on", "another board",
+                                 "board refuses"])
+def test_powersave_leaves_the_pi_on_when_someone_may_need_it(why, unattended, pisugar, system,
+                                                             monkeypatch):
+    if why == "plugged":
+        pisugar.boards[0x57][0x02] = 0x80
+    elif why == "logged in":
+        unattended["who"] = "someone  pts/0"
+    elif why == "just switched on":
+        monkeypatch.setattr(cli.time, "monotonic", lambda: 60.0)
+    elif why == "another board":
+        pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x12, 0xDD: 0}}
+    else:
+        monkeypatch.setattr(battery, "_put", lambda *_: None)  # nothing written sticks
+    cli._power_off(battery.read(), 180, False)
+    assert not any("poweroff" in call for call in system)
+
+
+def test_a_pi_that_woke_itself_switches_off_again_at_once(unattended, pisugar, system, monkeypatch):
+    monkeypatch.setattr(cli.time, "monotonic", lambda: 40.0)
+    # It was to wake at 23:59:05 and has been up for 40 seconds: the board did that.
+    pisugar.boards[0x57] |= {0x40: 0x80, 0x45: 0x23, 0x46: 0x59, 0x47: 0x05}
+    assert battery.woke_itself(40.0)
+    assert not battery.woke_itself(4000.0)  # up for much longer: a person switched it on
+    cli._power_off(battery.read(), 180, battery.woke_itself(40.0))
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff"
+
+
+def test_powersave_needs_a_pisugar_3_and_the_setup_step(deck_file, unattended, pisugar, capsys):
+    service.HOOK.unlink()
+    assert cli.main(["powersave", "on"]) == 1
+    assert "tools/powersave_setup.sh" in capsys.readouterr().err
+    service.HOOK.touch()
+    assert cli.main(["powersave", "on"]) == 0
+    assert settings.load()["powersave"] and "plug in the charger" in capsys.readouterr().out
+    pisugar.boards[0x57][0x40] = 0x80
+    assert cli.main(["powersave", "off"]) == 0
+    assert not settings.load()["powersave"] and not pisugar.boards[0x57][0x40] & 0x80
+    pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x12, 0xDD: 0}}
+    assert cli.main(["powersave", "on"]) == 1
+    assert "needs a PiSugar 3" in capsys.readouterr().err
+
+
+def test_the_root_helper_cuts_power_and_only_moves_the_clock_forwards(pisugar, monkeypatch):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("pisugar_power", f"{root}/tools/pisugar_power.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    bus = battery._open()
+    bus.read_byte_data = lambda _address, register: pisugar.boards[0x57][register]
+    bus.write_byte_data = lambda _address, register, value: pisugar.boards[0x57].__setitem__(register, value)
+    pisugar.boards[0x57][0x02] = 0x68
+    monkeypatch.setattr(tool.time, "sleep", lambda _seconds: None)
+    tool.cut_power(bus)
+    assert pisugar.boards[0x57][0x02] == 0x48
+    moved = []
+    monkeypatch.setattr(tool.time, "clock_settime", lambda _clock, when: moved.append(when), raising=False)
+    monkeypatch.setattr(tool.time, "time", lambda: 1_800_000_000.0)
+    stamp = {0x31: 0x24, 0x32: 0x10, 0x33: 0x23, 0x35: 0x02, 0x36: 0x05, 0x37: 0x16}
+    pisugar.boards[0x57] |= stamp
+    tool.take_time(bus)  # a clock still at 2024 was never set
+    assert moved == []
+    pisugar.boards[0x57] |= {0x31: 0x27, 0x32: 0x02, 0x33: 0x15}
+    tool.take_time(bus)
+    assert time.gmtime(moved[0])[:6] == (2027, 2, 15, 2, 5, 16)
+
+
+def test_one_press_of_the_button_brings_the_next_card(deck_file, pisugar, monkeypatch, capsys):
+    waited = []
+
+    def sleep(seconds):
+        waited.append(seconds)
+        if len(waited) == 5:
+            pisugar.boards[0x57][0x08] = 0b101  # one press, beside a bit that is not ours
+        if len(waited) == 6:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    pisugar.boards[0x57][0x08] = 0b10  # two presses show the status instead
+    assert cli.main(["slideshow", "--minutes", "3.5"]) == 130
+    # Asked once a second: the press ended a wait of 210 after four, and the next began.
+    assert waited == [0, 1, 1, 1, 1, 0]
+    assert pisugar.boards[0x57][0x08] == 0b100
+    said = capsys.readouterr().out
+    assert said.index("PiSugar 3: 78% full") < said.index("Wi-Fi: not connected")
+    assert said.index("Wi-Fi: not connected") < said.index("on to the next card")
+
+
+def test_after_the_status_the_card_comes_back_when_the_panel_has_rested(deck_file, pisugar,
+                                                                        monkeypatch, capsys):
+    drawn = []
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(cli, "show", drawn.append)
+    args = cli._parser(settings.load()).parse_args(["slideshow"])
+    pisugar.boards[0x57][0x08] = 0b10
+    cli._rest(600, battery.read(), "test1-1", args, settings.load())
+    assert len(drawn) == 2 and "Sample (pokemon:test1-1)" in capsys.readouterr().out
+    # When the next card is due before that, the status simply stays until then.
+    pisugar.boards[0x57][0x08] = 0b10
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: pisugar.boards[0x57].update({0x08: 0b10}))
+    cli._rest(180, battery.read(), "test1-1", args, settings.load())
+    assert len(drawn) == 3  # and asking again meanwhile does not draw it again
+
+
+@pytest.mark.parametrize("size", [(280, 480), (480, 280), (800, 480)])
+def test_status_picture_fits_with_and_without_a_battery_or_wifi(size, pisugar, system, monkeypatch):
+    from eink_cards import status
+    config = settings.load()
+    empty = status.gather(config | {"games": list(GAMES)}, {})
+    assert status.draw(empty, size).size == size and not empty.wifi
+    monkeypatch.setattr(service, "_run", lambda *command: (
+        True, "no:Other:80\nyes:Home\\:5G:61" if command[0] == "nmcli" else "192.168.1.20 fd00::1"))
+    battery.DEVICE.unlink()
+    full = status.gather(config, {"name": "A card with a very long name " * 4})
+    assert (full.wifi, full.signal, full.address, full.reading) == ("Home:5G", 61, "192.168.1.20", None)
+    picture = status.draw(full, size)
+    assert picture.size == size and len(picture.getcolors(100000)) > 2

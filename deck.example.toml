@@ -52,6 +52,11 @@ night_minutes = 30
 # dither = "floyd"          # floyd (smooth), atkinson (contrast), bayer (pattern), none
 # orientation = "portrait"  # portrait or landscape
 
+# With a PiSugar 3 battery, true switches the Pi off between cards and back on for
+# the next, which makes a charge last days instead of hours. It stays on while the
+# charger is plugged in or someone is logged in. Run tools/powersave_setup.sh first.
+powersave = false
+
 # true turns the picture upside down
 flip = true
 # true adds the name, set and rarity beside a whole card

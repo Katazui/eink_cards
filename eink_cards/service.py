@@ -6,6 +6,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "eink_cards.service"
+# Put there by tools/powersave_setup.sh: it cuts a PiSugar's power once the Pi has shut down.
+HOOK = Path("/usr/lib/systemd/system-shutdown/eink_cards")
+POWER_OFF = ("/usr/bin/systemctl", "poweroff")
 UNIT = Path.home() / ".config" / "systemd" / "user" / NAME
 HERE = str(ROOT).replace("%", "%%")  # systemd reads % as the start of a code
 TEXT = f"""[Unit]
@@ -80,3 +83,22 @@ def turn_off() -> None:
 def apply_changes() -> bool:
     """Restart a running slideshow so it uses the new settings."""
     return running() and _systemctl("restart", NAME)[0]
+
+
+def can_power_off() -> bool:
+    """Whether tools/powersave_setup.sh has been run, so this user may switch the Pi off."""
+    return HOOK.exists() and _run("sudo", "-n", "-l", *POWER_OFF)[0]
+
+
+def power_off() -> bool:
+    return _run("sudo", "-n", *POWER_OFF)[0]
+
+
+def logged_in() -> bool:
+    """Whether anyone is logged in, who would be cut off."""
+    return bool(_run("who")[1])
+
+
+def clock_is_right() -> bool:
+    """Whether the Pi has had the time from the internet since it started."""
+    return _run("timedatectl", "show", "-p", "NTPSynchronized", "--value")[1] == "yes"

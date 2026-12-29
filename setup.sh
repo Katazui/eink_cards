@@ -18,8 +18,9 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
 
 sudo apt-get update
 # setuptools is for one of Waveshare's drivers, which imports a module newer Pythons lack.
+# smbus2 reads a PiSugar battery, for those who fit one.
 sudo apt-get install -y git python3-venv python3-spidev python3-gpiozero python3-lgpio \
-    python3-setuptools
+    python3-setuptools python3-smbus2
 # A few of Waveshare's drivers also import RPi.GPIO. Leave it alone if it is there.
 python3 -c 'import RPi.GPIO' 2>/dev/null || sudo apt-get install -y python3-rpi-lgpio ||
     echo "RPi.GPIO could not be installed. tools/doctor.py will say if your panel needs it."

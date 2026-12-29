@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eink_cards import battery  # noqa: E402
 from eink_cards.panels import PANELS  # noqa: E402
 
 problems = 0
@@ -60,6 +61,12 @@ if driver.exists():
         if library not in ("PIL", "logging"):
             check(f"The driver's module {library}", importable(library),
                   f"sudo apt-get install {packages.get(library, 'python3-' + library.lower())}")
+
+if battery.DEVICE.exists():  # I2C is on, so there may be a PiSugar battery
+    try:
+        print("Battery:", battery.read())
+    except battery.BatteryError as error:
+        print(f"Battery: {error}\n         (This only matters if you fitted one.)")
 
 print("\nThis cannot tell whether the panel is wired correctly. To check that, run:"
       "\n  .venv/bin/python tools/test_pattern.py" if not problems
