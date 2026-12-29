@@ -28,9 +28,42 @@
 - 🤝 **Kind to the card sites.** One image at a time, saved once, never asked for twice.
 - 🏠 **For personal use only.** Free to build, change and share, never to sell. See the [licence](#%EF%B8%8F-licence-and-small-print).
 
+## 👀 At a glance
+
+**Which cards.** Every card that these free services have a picture for, in five games:
+
+| Game | On at first | Types shown at first | Cards and pictures from |
+|---|---|---|---|
+| Pokémon | ✅ yes | Pokémon | [TCGdex](https://tcgdex.dev) |
+| One Piece | ✅ yes | leaders and characters | [DotGG](https://onepiece.gg) |
+| Magic: The Gathering | switch it on | creatures and planeswalkers | [Scryfall](https://scryfall.com) |
+| Yu-Gi-Oh! | switch it on | monsters | [YGOPRODeck](https://ygoprodeck.com) |
+| Disney Lorcana | switch it on | characters | [Lorcast](https://lorcast.com) |
+
+More in [games and types](#-choose-games-and-types-of-card).
+
+**Two sources of cards.** The `source` setting decides what comes up:
+
+| `source` | What comes up |
+|---|---|
+| `all` (as installed) | Every card of the games you switched on, of the types you chose |
+| `list` | Only [your list](#-your-list): single cards, whole sets or whole games that you added |
+
+**Online or offline.** Two ways to run it:
+
+| | 🌐 Online (as installed) | 📴 Offline |
+|---|---|---|
+| Where a card comes from | Downloaded as it comes up, one at a time, then saved on the Pi | Only from the cards already saved on the Pi |
+| Needs Wi-Fi | Yes | No |
+| How many cards | Everything in your games, or your list | What you saved. The newest 1,000 are kept unless you ask for more. |
+| How to switch to it | `eink_cards offline off` | `eink_cards download 200`, then `eink_cards offline on` |
+| If Wi-Fi drops | It carries on with saved cards until Wi-Fi is back | Nothing changes |
+
+More in [without a connection](#-without-a-connection).
+
 ## 📑 Contents
 
-[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
+[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Leaving it on](#-leaving-it-on-all-the-time) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
 
 ## 🛒 What you need
 
@@ -437,6 +470,24 @@ E-ink is tough in some ways and fragile in others. The project does the first th
 - 📦 **Before storing it, run `eink_cards clear`.** A picture left for months can leave a ghost.
 - 🌡️ **Keep it at room temperature**, out of the sun. Colour panels are fussier than black and white ones; the 7-colour ones are rated for 15 to 35 °C. Your panel's page on [Waveshare's wiki](https://www.waveshare.com/wiki/Main_Page) has its numbers.
 - 🤏 **The glass is thin and the ribbon cable tears.** Do not press on the screen or fold the cable.
+
+### 🔋 Leaving it on all the time
+
+It is made to stay plugged in and cycling. Each card shown is one refresh, so the time between cards decides how hard the panel works:
+
+![Refreshes a day for six settings, from 480 at every 3 minutes down to 24 at every hour](docs/refreshes.svg)
+
+Waveshare says of the 3.7" panel that ["ideally, with normal use, it can be refreshed 1,000,000 times"](https://www.waveshare.com/wiki/3.7inch_e-Paper_HAT_Manual). That is an ideal and not a promise, and nobody has run this project for years yet, but it gives a sense of scale:
+
+![Years of cycling before a million refreshes, from 5.7 at every 3 minutes to 114 at every hour](docs/lifetime.svg)
+
+- 🕰️ **The number of refreshes is unlikely to be what ends it.** As installed, a card every 10 minutes, the count reaches a million after about 19 years.
+- 😴 **The panel is switched off between cards.** E-ink keeps its picture without power. Waveshare lists about 50 mW for the 3 seconds a refresh takes and almost nothing in between, which at 144 refreshes a day comes to about 2 Wh a year.
+- 🔌 **The Pi is what uses the electricity.** Raspberry Pi lists 350 mA as typical for a bare 3A+. That is 1.75 W, or about 15 kWh a year. This is the maker's figure, not a measurement of this build.
+- 🐢 **Slowing it down is free.** `eink_cards settings minutes 30` shows a card every half hour, and `eink_cards settings night 9pm-9am` slows it only while you sleep.
+- ⏻ **Shut the Pi down before unplugging it**, with `sudo poweroff`. Pulling the plug while it is writing can damage the microSD card, which is the usual weak point of a Pi that is always on.
+
+The charts are drawn by `tools/refresh_charts.py` from the project's own settings.
 
 ## 🩺 When something goes wrong
 

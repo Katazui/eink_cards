@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 304" width="780" height="304" role="img" aria-label="Bar chart of refreshes a day. Every 3 minutes (the fastest allowed): 480; Every 5 minutes: 288; Every 10 minutes (the default): 144; 10 by day, 30 at night (21:00 to 09:00): 96; Every 30 minutes: 48; Every hour: 24.">
+  <style>
+    .surface { fill: #ffffff; } .title { fill: #191919; font-weight: 600; font-size: 16px; }
+    .text { fill: #191919; font-size: 13px; } .quiet { fill: #666666; font-size: 12.5px; }
+    .bar { fill: #257de0; } .axis { stroke: #dddddd; stroke-width: 1; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .surface { fill: #191919; } .title, .text { fill: #efefef; } .quiet { fill: #9c9c9c; }
+      .bar { fill: #338ced; } .axis { stroke: #383838; }
+    }
+  </style>
+  <rect class="surface" width="780" height="304" rx="8"/>
+  <text class="title" x="24" y="32">Refreshes a day, if it is never switched off</text>
+  <text class="quiet" x="24" y="52">One refresh for each card shown. Counted from the time between cards.</text>
+  <line class="axis" x1="300" y1="70" x2="300" y2="286"/>
+  <text class="text" x="24" y="92.5">Every 3 minutes (the fastest allowed)</text>
+  <path class="bar" d="M300,78 h376.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-376.0 z"/>
+  <text class="text" x="688.0" y="92.5">480</text>
+  <text class="text" x="24" y="128.5">Every 5 minutes</text>
+  <path class="bar" d="M300,114 h224.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-224.0 z"/>
+  <text class="text" x="536.0" y="128.5">288</text>
+  <text class="text" x="24" y="164.5">Every 10 minutes (the default)</text>
+  <path class="bar" d="M300,150 h110.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-110.0 z"/>
+  <text class="text" x="422.0" y="164.5">144</text>
+  <text class="text" x="24" y="200.5">10 by day, 30 at night (21:00 to 09:00)</text>
+  <path class="bar" d="M300,186 h72.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-72.0 z"/>
+  <text class="text" x="384.0" y="200.5">96</text>
+  <text class="text" x="24" y="236.5">Every 30 minutes</text>
+  <path class="bar" d="M300,222 h34.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-34.0 z"/>
+  <text class="text" x="346.0" y="236.5">48</text>
+  <text class="text" x="24" y="272.5">Every hour</text>
+  <path class="bar" d="M300,258 h15.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-15.0 z"/>
+  <text class="text" x="327.0" y="272.5">24</text>
+</svg>

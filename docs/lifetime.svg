@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 322" width="780" height="322" role="img" aria-label="Bar chart of years until 1,000,000 refreshes. Every 3 minutes (the fastest allowed): 6 years; Every 5 minutes: 10 years; Every 10 minutes (the default): 19 years; 10 by day, 30 at night (21:00 to 09:00): 29 years; Every 30 minutes: 57 years; Every hour: 114 years.">
+  <style>
+    .surface { fill: #ffffff; } .title { fill: #191919; font-weight: 600; font-size: 16px; }
+    .text { fill: #191919; font-size: 13px; } .quiet { fill: #666666; font-size: 12.5px; }
+    .bar { fill: #257de0; } .axis { stroke: #dddddd; stroke-width: 1; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .surface { fill: #191919; } .title, .text { fill: #efefef; } .quiet { fill: #9c9c9c; }
+      .bar { fill: #338ced; } .axis { stroke: #383838; }
+    }
+  </style>
+  <rect class="surface" width="780" height="322" rx="8"/>
+  <text class="title" x="24" y="32">Years of cycling before 1,000,000 refreshes</text>
+  <text class="quiet" x="24" y="52">Waveshare says of the 3.7″ panel that “ideally, with normal use, it can be refreshed 1,000,000 times”.</text>
+  <text class="quiet" x="24" y="70">That is an ideal and not a promise, and nobody has run this project that long.</text>
+  <line class="axis" x1="300" y1="88" x2="300" y2="304"/>
+  <text class="text" x="24" y="110.5">Every 3 minutes (the fastest allowed)</text>
+  <path class="bar" d="M300,96 h15.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-15.0 z"/>
+  <text class="text" x="327.0" y="110.5">5.7</text>
+  <text class="text" x="24" y="146.5">Every 5 minutes</text>
+  <path class="bar" d="M300,132 h27.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-27.7 z"/>
+  <text class="text" x="339.7" y="146.5">9.5</text>
+  <text class="text" x="24" y="182.5">Every 10 minutes (the default)</text>
+  <path class="bar" d="M300,168 h59.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-59.3 z"/>
+  <text class="text" x="371.3" y="182.5">19</text>
+  <text class="text" x="24" y="218.5">10 by day, 30 at night (21:00 to 09:00)</text>
+  <path class="bar" d="M300,204 h91.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-91.0 z"/>
+  <text class="text" x="403.0" y="218.5">29</text>
+  <text class="text" x="24" y="254.5">Every 30 minutes</text>
+  <path class="bar" d="M300,240 h186.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-186.0 z"/>
+  <text class="text" x="498.0" y="254.5">57</text>
+  <text class="text" x="24" y="290.5">Every hour</text>
+  <path class="bar" d="M300,276 h376.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-376.0 z"/>
+  <text class="text" x="688.0" y="290.5">114</text>
+</svg>

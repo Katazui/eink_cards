@@ -14,6 +14,7 @@ The project is public and used by people who are new to the Pi. Error messages s
 .venv/bin/python -m pytest -q -k red_panel_layers   # one test
 .venv/bin/python tools/doctor.py                    # is this Pi ready?
 .venv/bin/python tools/preview_panels.py            # test card on every panel, into out/
+.venv/bin/python tools/refresh_charts.py             # redraw the README's refresh charts in docs/
 eink_cards show sample --out out/x.png   # offline preview
 .venv/bin/python tools/fetch_driver.py epd7in3e     # get another panel's driver
 .venv/bin/python tools/fetch_driver.py all          # every panel's driver, for the tests

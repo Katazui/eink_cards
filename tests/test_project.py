@@ -1375,3 +1375,16 @@ def test_being_stopped_by_the_system_is_like_ctrl_c(deck_file, monkeypatch):
 def test_slideshow_refuses_to_refresh_too_fast(web, capsys):
     assert cli.main(["slideshow", "--minutes", "1"]) == 1
     assert "at least 3" in capsys.readouterr().err
+
+
+def test_the_readme_charts_match_the_settings():
+    """docs/*.svg are drawn from the defaults, so a changed default must redraw them."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("refresh_charts", f"{root}/tools/refresh_charts.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    assert tool.per_day(10) == 144 and tool.per_day(10, "21:00-09:00", 30) == 96
+    assert tool.per_day(10, "01:00-06:00", 60) == 19 * 6 + 5
+    for name, text in tool.charts().items():
+        with open(f"{root}/docs/{name}", encoding="utf-8") as file:
+            assert file.read() == text, f"run tools/refresh_charts.py to redraw docs/{name}"
