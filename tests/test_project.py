@@ -1306,6 +1306,40 @@ def test_restart_without_a_slideshow_says_how_to_start_one(deck_file, monkeypatc
     assert "eink_cards autostart on" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("hour, minute, wait", [
+    (12, 0, 600),  # by day, as always
+    (20, 55, 600),  # the night has not begun
+    (21, 0, 1800), (23, 30, 1800), (3, 0, 1800),  # past midnight too
+    (8, 45, 900),  # the last wait ends with the night
+    (8, 58, 600),  # but is never shorter than by day
+    (9, 0, 600),
+])
+def test_cards_change_less_often_at_night(deck_file, monkeypatch, hour, minute, wait):
+    assert cli.main(["settings", "night", "9pm", "-", "9am"]) == 0
+    assert cli.main(["settings", "night_minutes", "30"]) == 0
+    config = settings.load()
+    assert config["night"] == "21:00-09:00"
+    monkeypatch.setattr(settings, "time", types.SimpleNamespace(
+        localtime=lambda: time.struct_time((2026, 12, 28, hour, minute, 0, 0, 362, 0))))
+    assert cli._wait(10, config) == wait
+    assert cli.main(["settings", "night", "off"]) == 0
+    assert cli._wait(10, settings.load()) == 600
+
+
+def test_night_hours_are_understood_or_refused(deck_file, capsys):
+    for typed, saved in ((["21:00-09:00"], "21:00-09:00"), (["9:30pm", "to", "6am"], "21:30-06:00"),
+                         (["1-6"], "01:00-06:00"), (["12am-12pm"], "00:00-12:00")):
+        assert cli.main(["settings", "night", *typed]) == 0
+        assert settings.load()["night"] == saved
+    for wrong in (["late"], ["25-9"], ["9pm"], ["9pm-9pm"], ["13pm-9am"]):
+        assert cli.main(["settings", "night", *wrong]) == 1
+        assert "9pm-9am" in capsys.readouterr().err
+    assert cli.main(["settings", "night_minutes", "1"]) == 1  # too fast for the panel
+    assert settings.load()["night"] == "00:00-12:00"
+    deck_file.write_text(deck_file.read_text().replace('"00:00-12:00"', '"soon"'))
+    assert cli.main(["settings"]) == 1 and "night must be" in capsys.readouterr().err
+
+
 def test_only_one_slideshow_runs(deck_file, capsys):
     with cli._only_slideshow():
         assert cli.main(["slideshow"]) == 1

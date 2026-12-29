@@ -40,6 +40,11 @@ keep = 1000
 # Minutes between cards in a slideshow, at least 3
 minutes = 10
 
+# Cards can change less often late at night: between these hours, by the Pi's
+# clock, the slideshow waits night_minutes instead. "off" for the same all day.
+night = "off"             # such as "21:00-09:00"
+night_minutes = 30
+
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.
 # fit = "stretch"           # whole (nothing cut), crop (cuts the edges), stretch

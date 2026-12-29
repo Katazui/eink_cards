@@ -44,6 +44,8 @@ EXAMPLES = """examples:
 
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
+  eink_cards settings night 9pm-9am  change cards less often at night
+  eink_cards settings night_minutes 30
   eink_cards flip off                turn cards the other way up
   eink_cards shuffle off             show cards in order
   eink_cards settings source list    only show your list
@@ -232,7 +234,16 @@ def _slideshow(args, config: dict) -> None:
                 failed += 1
                 continue
             failed = 0
-            time.sleep(args.minutes * 60)
+            time.sleep(_wait(args.minutes, config))
+
+
+def _wait(minutes: float, config: dict) -> float:
+    """Seconds until the next card: longer at night, if the owner set night hours."""
+    left = settings.night_left(config)
+    if left is None:
+        return minutes * 60
+    # The last wait of the night ends with it, so the morning starts on time.
+    return min(config["night_minutes"] * 60, max(minutes * 60, left))
 
 
 def _show_saved(cards: list[str], spare: list[str], args, config: dict) -> bool:

@@ -3,7 +3,9 @@
 A look comes from the command line, then deck.toml, then the panel's own look.
 """
 
+import re
 import shutil
+import time
 import tomllib
 from dataclasses import asdict
 from pathlib import Path
@@ -16,7 +18,7 @@ DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
 SWITCHES = ("shuffle", "balance", "offline", "flip", "caption")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
-            "minutes": 10, "keep": 1000, "flip": True, "cards": [],
+            "minutes": 10, "night": "off", "night_minutes": 30, "keep": 1000, "flip": True, "cards": [],
             "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
@@ -27,6 +29,8 @@ ABOUT = {
     "balance": "games take turns when every card is shuffled",
     "offline": "show only cards saved on this Pi",
     "minutes": "time between slideshow cards",
+    "night": "hours when cards change less often",
+    "night_minutes": "time between cards in those hours",
     "keep": "how many saved cards to keep",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
@@ -64,12 +68,58 @@ def load() -> dict:
             raise ValueError(f"{name} in deck.toml must be true or false")
     if isinstance(config["minutes"], bool) or not isinstance(config["minutes"], (int, float)):
         raise ValueError("minutes in deck.toml must be a number")
+    night_hours(config["night"])
+    if (isinstance(config["night_minutes"], bool)
+            or not isinstance(config["night_minutes"], (int, float)) or config["night_minutes"] <= 0):
+        raise ValueError("night_minutes in deck.toml must be a number")
     if isinstance(config["keep"], bool) or not isinstance(config["keep"], int) or config["keep"] < 0:
         raise ValueError("keep in deck.toml must be a number of cards, or 0 to keep every one")
     if (not isinstance(config["cards"], list)
             or not all(isinstance(entry, str) for entry in config["cards"])):
         raise ValueError("cards in deck.toml must be a list of entries in quotes")
     return config
+
+
+def _clock(text: str) -> int | None:
+    """Minutes after midnight for 21, 21:30, 9pm or 9:30 am. None if it is not a time."""
+    found = re.fullmatch(r"(\d{1,2})(?::(\d\d))?\s*(am|pm)?", text.strip().lower())
+    if not found:
+        return None
+    hour, minute, half = int(found[1]), int(found[2] or 0), found[3]
+    if half and not 1 <= hour <= 12:
+        return None
+    if half:
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    return hour * 60 + minute if hour < 24 and minute < 60 else None
+
+
+def night_hours(value) -> tuple[int, int] | None:
+    """When the night starts and ends, in minutes after midnight. None if it is off."""
+    if value == "off":
+        return None
+    parts = re.split(r"\s*(?:-|–|\bto\b)\s*", value) if isinstance(value, str) else []
+    times = [_clock(part) for part in parts]
+    if len(times) != 2 or None in times or times[0] == times[1]:
+        raise ValueError("night must be hours such as 21:00-09:00 or 9pm-9am, or off")
+    return times[0], times[1]
+
+
+def _night_text(value: str) -> str:
+    start, end = night_hours(value)
+    return f"{start // 60:02}:{start % 60:02}-{end // 60:02}:{end % 60:02}"
+
+
+def night_left(config: dict) -> float | None:
+    """Seconds until the night ends, by the Pi's clock. None if it is not night."""
+    hours = night_hours(config["night"])
+    if not hours:
+        return None
+    start, end = hours
+    now = time.localtime()
+    minute = now.tm_hour * 60 + now.tm_min + now.tm_sec / 60
+    # 21:00-09:00 goes past midnight; 01:00-06:00 does not.
+    inside = start <= minute < end if start < end else minute >= start or minute < end
+    return (end - minute) % (24 * 60) * 60 if inside else None
 
 
 def kinds(config: dict) -> dict[str, tuple[str, ...]]:
@@ -84,7 +134,8 @@ def options(name: str) -> str:
     if name.endswith("_kinds"):
         return ", ".join([*GAMES[name.removesuffix("_kinds")].kinds, "all", "default"])
     return {"panel": "a name from: eink_cards panels", "games": ", ".join([*GAMES, "all"]),
-            "minutes": "a number", "keep": "a number, or all",
+            "minutes": "a number", "night_minutes": "a number",
+            "night": "hours such as 21:00-09:00 or 9pm-9am, or off", "keep": "a number, or all",
             "source": "all, list"}.get(name, "on, off")
 
 
@@ -107,7 +158,10 @@ def _parse(name: str, words: list[str], config: dict):
         return None if word == "default" else word
     if name in SWITCHES and word in ("on", "off"):
         return word == "on"
-    if name == "minutes":
+    if name == "night":
+        text = " ".join(words).lower()
+        return "off" if text == "off" else _night_text(text)
+    if name in ("minutes", "night_minutes"):
         least = get_panel(config["panel"]).cooldown / 60
         try:
             minutes = float(word)
@@ -115,7 +169,7 @@ def _parse(name: str, words: list[str], config: dict):
             minutes = 0
         if least <= minutes <= 7 * 24 * 60:
             return int(minutes) if minutes.is_integer() else minutes
-        raise ValueError(f"minutes must be a number from {least:g} (to protect the panel) to 10080")
+        raise ValueError(f"{name} must be a number from {least:g} (to protect the panel) to 10080")
     if name == "keep":
         if word == "all":
             return 0
