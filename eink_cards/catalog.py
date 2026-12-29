@@ -17,7 +17,9 @@ from . import web
 from .games import DEFAULT, GAMES, Card, Game
 from .web import CatalogError
 
-MAX_IMAGES = 1000  # about 300 MB; the oldest are deleted beyond this
+# How many saved images are kept, which the command line sets from `keep` in
+# deck.toml. The oldest are deleted beyond it; 0 keeps every one.
+keep = 1000  # about 300 MB
 
 
 def parse(entry: str) -> tuple[Game, str, str]:
@@ -152,6 +154,8 @@ def get_image(card: Card) -> Image.Image:
 
 
 def _trim() -> None:
+    if not keep:
+        return
     images = sorted(web.CACHE.glob("*/images/*"), key=lambda p: p.stat().st_mtime)
-    for old in images[:-MAX_IMAGES]:
+    for old in images[:-keep]:
         old.unlink(missing_ok=True)

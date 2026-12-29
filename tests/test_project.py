@@ -581,6 +581,7 @@ def web(monkeypatch, tmp_path):
 
     monkeypatch.setattr(net, "CACHE", tmp_path)
     monkeypatch.setattr(net, "offline", False)
+    monkeypatch.setattr(catalog, "keep", 1000)
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
     return calls
@@ -949,6 +950,23 @@ def test_download_is_limited(deck_file, count, capsys):
     assert "1 to 1000" in capsys.readouterr().err
 
 
+def test_keep_decides_how_many_saved_cards_stay(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    assert cli.main(["settings", "keep", "2"]) == 0
+    assert cli.main(["download", "3"]) == 1  # more than are kept
+    assert "settings keep" in capsys.readouterr().err
+    assert cli.main(["download", "2", "--game", "onepiece"]) == 0
+    assert cli.main(["download", "2", "--game", "onepiece"]) == 0
+    assert len(catalog.saved()) == 2  # the two oldest made way
+    assert cli.main(["settings", "keep", "all"]) == 0
+    assert settings.load()["keep"] == 0 and "keep is all" in capsys.readouterr().out
+    assert cli.main(["download", "1001", "--game", "pokemon"]) == 0  # as many as there are
+    assert len(catalog.saved()) == 3 and "all are kept" in capsys.readouterr().out
+    for wrong in ("0", "-5", "many"):
+        assert cli.main(["settings", "keep", wrong]) == 1
+    assert settings.load()["keep"] == 0
+
+
 def test_slideshow_uses_saved_cards_when_the_connection_drops(deck_file, monkeypatch, capsys):
     monkeypatch.setattr(cli, "show", lambda _frame: None)
     assert cli.main(["show", "onepiece:OP01-001"]) == 0
@@ -1206,6 +1224,12 @@ def test_clearing_several_times_needs_the_slideshow_stopped(deck_file, clock, ca
     assert cli.main(["clear"]) == 0 and clock.drawn == 1  # once is as before
 
 
+def test_restart_without_a_slideshow_says_how_to_start_one(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(service, "_run", lambda *command: (False, ""))
+    assert cli.main(["restart"]) == 1
+    assert "eink_cards autostart on" in capsys.readouterr().err
+
+
 def test_only_one_slideshow_runs(deck_file, capsys):
     with cli._only_slideshow():
         assert cli.main(["slideshow"]) == 1
@@ -1218,6 +1242,9 @@ def test_autostart_and_settings_control_the_service(deck_file, system):
     assert f"systemctl --user enable {service.NAME}" in system
     system.clear()
     assert cli.main(["flip", "off"]) == 0
+    assert system[-1] == f"systemctl --user restart {service.NAME}"
+    system.clear()
+    assert cli.main(["restart"]) == 0
     assert system[-1] == f"systemctl --user restart {service.NAME}"
     assert cli.main(["autostart", "off"]) == 0
     assert system[-1] == f"systemctl --user disable --now {service.NAME}"

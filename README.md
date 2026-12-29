@@ -85,7 +85,7 @@ Add `--out card.png` to save a picture instead of using the panel.
 
 ### 📴 Without a connection
 
-Each image is downloaded once and then reused; the newest 1,000 are kept. To stock up while you have a connection:
+Each image is downloaded once and then reused; the newest 1,000 are kept (`eink_cards settings keep 3000` keeps more, and `keep all` every one). To stock up while you have a connection:
 
 ```bash
 eink_cards download 200                      # save 200 more cards, about one a second
@@ -112,6 +112,7 @@ eink_cards delete all                        # delete every saved card
 eink_cards autostart                         # is it on?
 eink_cards autostart off                     # stop it, now and in future
 eink_cards autostart on
+eink_cards restart                           # start it again, such as after an update
 journalctl --user -u eink_cards -n 20        # what it has been doing
 ```
 
@@ -184,6 +185,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `shuffle` | `on` for random order, each card once before any repeats (except with `balance`) |
 | `balance` | `on` makes the games take turns when every card is shuffled; smaller games then repeat sooner |
 | `offline` | `on` shows only cards saved on the Pi |
+| `keep` | how many saved cards to keep before the oldest are deleted, or `all` |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
 | `caption` | `on` adds the name, set and rarity to a whole card |

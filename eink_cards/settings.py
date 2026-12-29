@@ -16,7 +16,7 @@ DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
 SWITCHES = ("shuffle", "balance", "offline", "flip", "caption")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
-            "minutes": 10, "flip": True, "cards": [],
+            "minutes": 10, "keep": 1000, "flip": True, "cards": [],
             "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
@@ -27,6 +27,7 @@ ABOUT = {
     "balance": "games take turns when every card is shuffled",
     "offline": "show only cards saved on this Pi",
     "minutes": "time between slideshow cards",
+    "keep": "how many saved cards to keep",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
     "fit": "how a card fills the screen",
@@ -63,6 +64,8 @@ def load() -> dict:
             raise ValueError(f"{name} in deck.toml must be true or false")
     if isinstance(config["minutes"], bool) or not isinstance(config["minutes"], (int, float)):
         raise ValueError("minutes in deck.toml must be a number")
+    if isinstance(config["keep"], bool) or not isinstance(config["keep"], int) or config["keep"] < 0:
+        raise ValueError("keep in deck.toml must be a number of cards, or 0 to keep every one")
     if (not isinstance(config["cards"], list)
             or not all(isinstance(entry, str) for entry in config["cards"])):
         raise ValueError("cards in deck.toml must be a list of entries in quotes")
@@ -81,7 +84,8 @@ def options(name: str) -> str:
     if name.endswith("_kinds"):
         return ", ".join([*GAMES[name.removesuffix("_kinds")].kinds, "all", "default"])
     return {"panel": "a name from: eink_cards panels", "games": ", ".join([*GAMES, "all"]),
-            "minutes": "a number", "source": "all, list"}.get(name, "on, off")
+            "minutes": "a number", "keep": "a number, or all",
+            "source": "all, list"}.get(name, "on, off")
 
 
 def _parse(name: str, words: list[str], config: dict):
@@ -112,6 +116,12 @@ def _parse(name: str, words: list[str], config: dict):
         if least <= minutes <= 7 * 24 * 60:
             return int(minutes) if minutes.is_integer() else minutes
         raise ValueError(f"minutes must be a number from {least:g} (to protect the panel) to 10080")
+    if name == "keep":
+        if word == "all":
+            return 0
+        if word.isdecimal() and int(word) > 0:
+            return int(word)
+        raise ValueError("keep must be a number of cards, such as 1000, or all")
     raise ValueError(f"{name} can be: {options(name)}")
 
 
@@ -144,6 +154,8 @@ def table(config: dict) -> list[tuple[str, str, str]]:
         value = config.get(name, look.get(name))
         if isinstance(value, bool):
             value = "on" if value else "off"
+        elif name == "keep" and not value:
+            value = "all"
         elif isinstance(value, list):
             value = ", ".join(value)
         if name in CHOICES and name not in config:

@@ -26,6 +26,7 @@ EXAMPLES = """examples:
   eink_cards again                   redraw the current card
   eink_cards slideshow               keep changing cards
   eink_cards autostart on            start the slideshow with the Pi
+  eink_cards restart                 start that slideshow again, after an update
 
   eink_cards cards                   see your list
   eink_cards add luffy               add a card by name
@@ -244,8 +245,10 @@ def _show_saved(cards: list[str], args, config: dict) -> bool:
 
 def _download(args, config: dict) -> None:
     """Save images ahead of time, one a second to go easy on the free services."""
-    if not 1 <= args.count <= catalog.MAX_IMAGES:
-        raise ValueError(f"choose from 1 to {catalog.MAX_IMAGES} cards, the most that are kept")
+    if args.count < 1 or (catalog.keep and args.count > catalog.keep):
+        raise ValueError(f"choose from 1 to {catalog.keep} cards, the most that are kept; to "
+                         "keep more: eink_cards settings keep 2000" if catalog.keep else
+                         "choose at least 1 card")
     cards = _selection(args, config)
     order = _shuffled(cards, None, _balanced(args, config))[1] if args.shuffle else cards
     have, done, failed = set(catalog.saved()), 0, 0
@@ -279,7 +282,7 @@ def _saved_summary() -> None:
     refs = catalog.saved()
     size = sum(path.stat().st_size for path in web.CACHE.glob("*/images/*"))
     print(f"{len(refs)} cards are saved on this Pi ({size / 1e6:.0f} MB, "
-          f"newest {catalog.MAX_IMAGES} kept)")
+          + (f"newest {catalog.keep} kept)" if catalog.keep else "all are kept)"))
 
 
 def _delete(words: list[str], config: dict) -> None:
@@ -449,7 +452,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     ahead = commands.add_parser("download", parents=[mix, game],
                                 help="save cards now, to show without a connection")
     ahead.add_argument("count", nargs="?", type=int, default=100,
-                       help=f"how many more cards, up to {catalog.MAX_IMAGES} (default: 100)")
+                       help="how many more cards, up to the `keep` setting (default: 100)")
     gone = commands.add_parser("delete", help="delete saved cards from this Pi, to free space")
     gone.add_argument("what", nargs="*", metavar="WHAT",
                       help="a game, a set such as pokemon:set:base1, a card's name or id, "
@@ -483,6 +486,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
         switch.add_argument("value", nargs="*", metavar="on|off", help="leave out to see it")
     auto = commands.add_parser("autostart", help="start the slideshow with the Pi: on or off")
     auto.add_argument("value", nargs="?", choices=("on", "off"), help="leave out to see it")
+    commands.add_parser("restart", help="start the background slideshow again")
     panels = commands.add_parser("panels", help="list supported panels")
     panels.add_argument("text", nargs="*", help="only panels with this in their name or "
                         "description, such as 7.5 or red")
@@ -491,6 +495,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
 
 def _run(args, config: dict) -> None:
     web.offline = getattr(args, "offline", False)
+    catalog.keep = config["keep"]
     if args.command == "panels":
         _list_panels(args.text, config)
     elif args.command == "games":
@@ -512,6 +517,12 @@ def _run(args, config: dict) -> None:
         print("\nChoose with: eink_cards kinds pokemon pokemon supporter   (or all, or default)")
     elif args.command == "autostart":
         _autostart(args.value)
+    elif args.command == "restart":
+        if not service.apply_changes():
+            raise ValueError("no slideshow is running in the background; start one with: "
+                             "eink_cards autostart on")
+        print("The slideshow has started again, and draws a card as soon as the panel "
+              "has rested.")
     elif args.command in SWITCHES:
         _change(args.command, args.value)
     elif args.command == "settings" and args.name:

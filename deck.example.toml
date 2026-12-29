@@ -32,6 +32,10 @@ balance = true
 # true shows only cards saved on this Pi (`eink_cards download 200` saves more)
 offline = false
 
+# How many saved cards to keep; beyond this the oldest are deleted. 0 keeps every
+# one (`eink_cards settings keep all`): about 300 MB for each 1000 cards.
+keep = 1000
+
 # Minutes between cards in a slideshow, at least 3
 minutes = 10
 
