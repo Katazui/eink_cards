@@ -231,6 +231,23 @@ With a PiSugar 3, its button works the slideshow:
 
 The panel still gets its 3 minutes of rest between pictures, so **a press can take up to 3 minutes to show**: soon after a card, it takes effect when the rest is up. The status then stays for 3 minutes. `eink_cards status` shows the same screen from the command line, and `eink_cards status --out out/status.png` saves it as a picture.
 
+#### 🪫 When the battery runs low
+
+A Pi that loses power while it is writing can damage its memory card. So with **8%** of the battery left, the slideshow draws a "Battery low" screen in place of the card and shuts the Pi down properly. Plug in the charger and it switches itself on and carries on; it never shuts down while the charger is in.
+
+```bash
+tools/powersave_setup.sh                     # once; asks for your password
+eink_cards settings low_battery 15           # shut down sooner
+eink_cards settings low_battery off          # never shut down for this
+```
+
+- The battery is looked at before every card and once a minute in between, and two readings 20 seconds apart must both be low. The PiSugar's percent dips while the Pi works hard, so heavy work on a nearly empty battery can bring the shutdown on a little early.
+- Shutting down needs a PiSugar 3 and the setup step above (the same one as for [off between cards](#-off-between-cards); `powersave` itself can stay off). Without them the screen is only a warning, and the Pi runs until the battery is empty.
+- It shuts down even while you are logged in, since the battery will not wait. If you switch the Pi on with the button while it is still low and unplugged, it stays on for 10 minutes and then shuts down again.
+- It is the slideshow that keeps watch, so it must be running (`eink_cards autostart on`).
+
+⚠️ Like switching off between cards, this is new and has not yet been seen on a real board all the way down to 8%.
+
 #### 💤 Off between cards
 
 Left on, a Pi 3A+ empties a 5000 mAh battery in about half a day, nearly all of it spent waiting. A PiSugar 3 has a clock that can switch the Pi on, so the Pi can show a card, switch itself off, and be woken for the next one:
@@ -325,6 +342,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `night_minutes` | minutes between cards in those hours |
 | `keep` | how many saved cards to keep before the oldest are deleted, a size such as `24GB`, or `all` |
 | `powersave` | `on` switches the Pi off between cards, with a [PiSugar 3 battery](#-off-between-cards) |
+| `low_battery` | percent of battery left at which the Pi [shuts down safely](#-when-the-battery-runs-low), 8 unless you change it, or `off` |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |
 | `caption` | `on` adds the name, set and rarity to a whole card |

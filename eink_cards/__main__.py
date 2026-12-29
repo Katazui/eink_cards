@@ -46,6 +46,7 @@ EXAMPLES = """examples:
   eink_cards status                  battery, Wi-Fi and settings, on the panel
   eink_cards battery                 how full the battery is, with a PiSugar fitted
   eink_cards powersave on            on a battery, switch the Pi off between cards
+  eink_cards settings low_battery 8  shut down safely with 8% of the battery left
 
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
@@ -66,6 +67,11 @@ SWITCHES = {"shuffle": "random order", "flip": "turn cards upside down",
             "powersave": "on a battery, switch the Pi off between cards"}
 STATE = "state.json"
 GRACE = 600  # seconds the Pi stays on after a person switched it on, to log in
+# Seconds between the two low readings it takes to act on the battery. The board's
+# percent dips while the Pi works hard, so this outlasts drawing a card.
+CONFIRM = 20
+CHECK = 60  # seconds between looks at the battery while waiting for the next card
+SHUTTING = 300  # seconds to keep out of the way while the Pi shuts down
 MAX_CLEARS = 10  # more white refreshes than this fade nothing further
 
 
@@ -226,7 +232,8 @@ def _slideshow(args, config: dict) -> None:
         for ref in (_shuffled(cards, ref, _balanced(args, config))[1]
                     if args.shuffle else cards):
             try:
-                if not _show_card(ref, args, config):
+                # Before the card, so a warning takes its place and costs one refresh.
+                if not (_low_battery(args, config, planned) or _show_card(ref, args, config)):
                     continue
             except web.Unreachable as error:
                 # Every card asks the network first, so the show is back to normal
@@ -247,10 +254,75 @@ def _slideshow(args, config: dict) -> None:
             reading = battery.note()  # None without a battery
             if config["powersave"] and reading and not args.out:
                 _power_off(reading, wait, planned)
-            _rest(wait, reading, ref, args, config)  # cut short if the Pi is switching off
+            _rest(wait, reading, ref, args, config, planned)  # cut short if the Pi is switching off
 
 
-def _rest(wait: float, reading, ref: str, args, config: dict) -> None:
+def _low_battery(args, config: dict, planned: bool = False) -> bool:
+    """Act on a battery that is nearly empty. True if the warning was drawn just now,
+    which then stands in for a card.
+
+    A Pi that loses power while writing can damage its memory card, so at the
+    `low_battery` setting it shuts down properly instead: on a PiSugar 3, once
+    tools/powersave_setup.sh has been run. Otherwise it can only warn. The way back
+    in is the charger, which switches it on and keeps it on, so being logged in does
+    not hold this off. Only GRACE does, so a person who switched it on can still get
+    in to change the setting.
+    """
+    level = config["low_battery"]
+    if not level or args.out:
+        return False
+    reading, state = _reading(), _state()
+    if not reading or reading.plugged or reading.percent > level:
+        if state.get("low") and reading and (reading.plugged
+                                             or reading.percent > level + battery.SLACK):
+            _remember(state | {"low": False})
+        return False
+    time.sleep(CONFIRM)  # one odd answer from the board must not switch the Pi off
+    reading = _reading()
+    if not reading or reading.plugged or reading.percent > level:
+        return False
+    can = reading.model == battery.WAKES and service.can_power_off()
+    drawn = False
+    if not state.get("low"):  # drawn once, not at every look or every start
+        print(f"Battery low, {reading.percent:.0f}% left: showing the warning", flush=True)
+        panel = get_panel(args.panel)
+        picture = status.low(reading, canvas_size(panel, _look(args, config).orientation), can)
+        try:
+            show(to_frame(picture, panel, "none", args.flip))
+            _remember(_state() | {"low": True})
+            drawn = True
+        except DisplayError as error:  # the shutdown matters more than the picture
+            print(f"Could not draw the warning: {error}", file=sys.stderr)
+        if not can:
+            print("Staying on, and the Pi will lose power when the battery is empty. With a "
+                  "PiSugar 3,\nit can shut down safely after: tools/powersave_setup.sh",
+                  file=sys.stderr)
+    if not can or not (planned or time.monotonic() > GRACE):
+        return drawn
+    try:
+        battery.wake_on_charger()
+    except BatteryError as error:
+        # Still better off than losing power; the PiSugar's button switches it on too.
+        print(f"{error}; press its button after plugging in", file=sys.stderr)
+    print(f"Battery low, {reading.percent:.0f}% left: shutting down until the charger is "
+          "plugged in", flush=True)
+    if service.power_off():
+        time.sleep(SHUTTING)  # the system stops us on its way down
+    else:
+        print("Staying on: the Pi could not be switched off. Run tools/powersave_setup.sh",
+              file=sys.stderr)
+    return drawn
+
+
+def _reading():
+    """The battery now, without noting it. None without a battery."""
+    try:
+        return battery.read()
+    except BatteryError:
+        return None
+
+
+def _rest(wait: float, reading, ref: str, args, config: dict, planned: bool = False) -> None:
     """Wait for the next card, watching a PiSugar 3's button.
 
     One press ends the wait. Two show the status; the card comes back once the panel
@@ -262,8 +334,10 @@ def _rest(wait: float, reading, ref: str, args, config: dict) -> None:
         return
     back, status_up = 0, False  # seconds until the card returns
     time.sleep(wait % 1)
-    for _ in range(int(wait)):
+    for second in range(1, int(wait) + 1):
         time.sleep(1)
+        if second % CHECK == 0 and _low_battery(args, config, planned):
+            back, status_up = 0, False  # the warning stays until the next card
         presses = battery.presses()
         if presses == 1:
             print("Button pressed: on to the next card", flush=True)

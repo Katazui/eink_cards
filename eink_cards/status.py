@@ -136,3 +136,36 @@ def draw(status: Status, size: tuple[int, int]) -> Image.Image:
     text(width // 2, height - px(12), "Press once for the next card, twice for this", 11, DARK, "mm")
     return image
 
+
+
+def low(reading: battery.Reading, size: tuple[int, int], off: bool) -> Image.Image:
+    """What is left on the panel when the battery is nearly empty. `off` says whether
+    the Pi shuts down now, or only warns."""
+    width, height = size
+    unit = min(width, height) / 280
+    image = Image.new("RGB", size, WHITE)
+    pen = ImageDraw.Draw(image)
+
+    def px(number: float) -> int:
+        return round(number * unit)
+
+    def text(y, words, points, fill=BLACK):
+        points = px(points)
+        while points > 8 and pen.textlength(words, font=ImageFont.load_default(points)) > width - px(32):
+            points -= 1
+        pen.text((width // 2, y), words, font=ImageFont.load_default(points), fill=fill, anchor="mm")
+
+    # An empty battery, with only a sliver left in it.
+    middle, top = width // 2, height // 2 - px(120)
+    left, right, bottom = middle - px(70), middle + px(62), top + px(70)
+    pen.rounded_rectangle((left, top, right, bottom), px(10), outline=BLACK, width=max(3, px(4)))
+    pen.rounded_rectangle((right, top + px(22), right + px(10), bottom - px(22)), px(3), fill=BLACK)
+    pen.rounded_rectangle((left + px(10), top + px(10), left + px(22), bottom - px(10)), px(3), fill=DARK)
+    text(bottom + px(36), "Battery low", 30)
+    text(bottom + px(70), f"{reading.percent:.0f}% left", 18, DARK)
+    text(bottom + px(108), "Plug in the charger", 20)
+    for place, words in enumerate(("Switched off to keep the", "memory card safe. It starts",
+                                   "again by itself when plugged in.") if off else
+                                  ("Still running, and will lose", "power when it is empty.")):
+        text(bottom + px(140 + 18 * place), words, 13, DARK)
+    return image

@@ -60,6 +60,12 @@ night_minutes = 30
 # charger is plugged in or someone is logged in. Run tools/powersave_setup.sh first.
 powersave = false
 
+# On a battery, the Pi shows a warning and shuts down properly when this percent is
+# left, so it never loses power mid-write, which can damage the memory card. It
+# starts again when the charger is plugged in. 0 turns this off. Shutting down
+# needs a PiSugar 3 and tools/powersave_setup.sh; without them it only warns.
+low_battery = 8
+
 # true turns the picture upside down
 flip = true
 # true adds the name, set and rarity beside a whole card

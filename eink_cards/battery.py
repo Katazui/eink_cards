@@ -1,6 +1,6 @@
 """A PiSugar battery board, if one is fitted: how full it is, and how long it lasts.
 
-The board is only read, never written to. The registers are those in PiSugar's own
+Reading never writes to the board; only powersave and a low battery do. The registers are those in PiSugar's own
 open-source power manager (github.com/PiSugar/pisugar-power-manager-rs).
 """
 
@@ -199,6 +199,21 @@ def wake_in(seconds: float) -> None:
         _put(bus, 0x02, bus.read_byte_data(0x57, 0x02) | 0x10)
         if _seconds(bus, 0x45) != then or not bus.read_byte_data(0x57, 0x40) & 0x80:
             raise BatteryError("the PiSugar did not take the time to wake at")
+
+    _board(change)
+
+
+def wake_on_charger() -> None:
+    """Have the board switch the Pi on when the charger is plugged in, and at no set
+    time: a battery that is nearly empty should not be woken for cards.
+
+    Raises unless the board took both.
+    """
+    def change(bus):
+        _put(bus, 0x40, bus.read_byte_data(0x57, 0x40) & 0x7F)
+        _put(bus, 0x02, bus.read_byte_data(0x57, 0x02) | 0x10)
+        if bus.read_byte_data(0x57, 0x40) & 0x80 or not bus.read_byte_data(0x57, 0x02) & 0x10:
+            raise BatteryError("the PiSugar did not take being switched on by the charger")
 
     _board(change)
 

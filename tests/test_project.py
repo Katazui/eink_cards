@@ -1695,3 +1695,128 @@ def test_status_picture_fits_with_and_without_a_battery_or_wifi(size, pisugar, s
     assert (full.wifi, full.signal, full.address, full.reading) == ("Home:5G", 61, "192.168.1.20", None)
     picture = status.draw(full, size)
     assert picture.size == size and len(picture.getcolors(100000)) > 2
+
+
+# --- A battery that is nearly empty -----------------------------------------
+
+@pytest.fixture
+def nearly_empty(deck_file, unattended, pisugar, monkeypatch):
+    """A PiSugar 3 at 8%, on its battery, with a time to wake at left from powersave."""
+    pisugar.boards[0x57] |= {0x2A: 8, 0x40: 0x80}
+    drawn = []
+    monkeypatch.setattr(cli, "show", drawn.append)
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    config = settings.load()
+    return types.SimpleNamespace(drawn=drawn, config=config,
+                                 args=cli._parser(config).parse_args(["slideshow"]))
+
+
+def test_a_low_battery_warns_once_and_shuts_down_until_the_charger(nearly_empty, pisugar, system,
+                                                                  capsys):
+    assert nearly_empty.config["low_battery"] == 8
+    assert cli._low_battery(nearly_empty.args, nearly_empty.config)
+    board = pisugar.boards[0x57]
+    # The charger switches it back on, and the clock no longer does.
+    assert board[0x02] & 0x10 and not board[0x40] & 0x80
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff" and len(nearly_empty.drawn) == 1
+    assert "8% left: shutting down" in capsys.readouterr().out
+    # Switched on again without the charger: off again, without another refresh.
+    assert not cli._low_battery(nearly_empty.args, nearly_empty.config)
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff" and len(nearly_empty.drawn) == 1
+    # Charged, the warning is forgotten, so the next time it is low it is drawn again.
+    board[0x2A] = 60
+    assert not cli._low_battery(nearly_empty.args, nearly_empty.config)
+    board[0x2A] = 7
+    assert cli._low_battery(nearly_empty.args, nearly_empty.config)
+    assert len(nearly_empty.drawn) == 2
+
+
+@pytest.mark.parametrize("why, warned", [("plugged", 0), ("enough left", 0), ("turned off", 0),
+                                         ("one odd reading", 0), ("just switched on", 1),
+                                         ("not set up", 1), ("another board", 1)])
+def test_a_low_battery_leaves_the_pi_on(why, warned, nearly_empty, unattended, pisugar, system,
+                                        monkeypatch):
+    config = nearly_empty.config
+    if why == "plugged":
+        pisugar.boards[0x57][0x02] = 0x80
+    elif why == "enough left":
+        pisugar.boards[0x57][0x2A] = 9
+    elif why == "turned off":
+        config = config | {"low_battery": 0}
+    elif why == "one odd reading":
+        monkeypatch.setattr(cli.time, "sleep", lambda _seconds: pisugar.boards[0x57].update({0x2A: 50}))
+    elif why == "just switched on":
+        monkeypatch.setattr(cli.time, "monotonic", lambda: 60.0)
+    elif why == "not set up":
+        service.HOOK.unlink()
+    else:
+        pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x02, 0xDD: 0}}  # a PiSugar 2 Plus at 2.7 V
+    assert cli._low_battery(nearly_empty.args, config) == bool(warned)
+    assert len(nearly_empty.drawn) == warned
+    assert not any(call.endswith("systemctl poweroff") and "-l" not in call for call in system)
+    if why == "just switched on":  # and once there was time to log in, it shuts down
+        monkeypatch.setattr(cli.time, "monotonic", lambda: 700.0)
+        assert not cli._low_battery(nearly_empty.args, config)
+        assert system[-1] == "sudo -n /usr/bin/systemctl poweroff" and len(nearly_empty.drawn) == 1
+
+
+def test_a_low_battery_shuts_down_even_if_the_warning_cannot_be_drawn(nearly_empty, system,
+                                                                      monkeypatch, capsys):
+    def broken(_frame):
+        raise display.DisplayError("the panel did not answer")
+
+    monkeypatch.setattr(cli, "show", broken)
+    assert not cli._low_battery(nearly_empty.args, nearly_empty.config)
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff"
+    assert "Could not draw the warning" in capsys.readouterr().err
+
+
+def test_the_slideshow_looks_at_the_battery_before_a_card_and_while_waiting(nearly_empty, pisugar,
+                                                                           system, monkeypatch,
+                                                                           capsys):
+    # Low from the start: the warning is drawn in place of a card.
+    def sleep(seconds):
+        if seconds == cli.SHUTTING:
+            raise KeyboardInterrupt  # the system stopping us on its way down
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    assert cli.main(["slideshow"]) == 130
+    assert len(nearly_empty.drawn) == 1 and "Sample" not in capsys.readouterr().out
+    # Running low during a wait: noticed within a minute, not at the next card.
+    pisugar.boards[0x57][0x2A] = 30
+    cli._low_battery(nearly_empty.args, nearly_empty.config)
+    system.clear()
+    waited = []
+
+    def drain(seconds):
+        waited.append(seconds)
+        if len(waited) == 30:
+            pisugar.boards[0x57][0x2A] = 8
+        if seconds == cli.SHUTTING:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", drain)
+    with pytest.raises(KeyboardInterrupt):
+        cli._rest(600, battery.read(), "test1-1", nearly_empty.args, nearly_empty.config)
+    assert waited[-2:] == [cli.CONFIRM, cli.SHUTTING] and waited.count(1) == 60
+    assert system[-1] == "sudo -n /usr/bin/systemctl poweroff" and len(nearly_empty.drawn) == 2
+
+
+def test_low_battery_is_a_percent_or_off(deck_file, capsys):
+    assert cli.main(["settings", "low_battery", "12%"]) == 0
+    assert settings.load()["low_battery"] == 12 and "low_battery is 12%" in capsys.readouterr().out
+    assert cli.main(["settings", "low_battery", "off"]) == 0
+    assert settings.load()["low_battery"] == 0 and "low_battery is off" in capsys.readouterr().out
+    for wrong in ("0", "80", "soon"):
+        assert cli.main(["settings", "low_battery", wrong]) == 1
+        assert "a percent from 1 to 50, or off" in capsys.readouterr().err
+    deck_file.write_text(deck_file.read_text().replace("low_battery = 0", "low_battery = 90"))
+    assert cli.main(["settings"]) == 1 and "low_battery in deck.toml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("size", [(280, 480), (480, 280), (800, 480)])
+def test_low_battery_picture_fits(size, pisugar):
+    from eink_cards import status
+    for off in (True, False):
+        picture = status.low(battery.read(), size, off)
+        assert picture.size == size and len(picture.getcolors(100000)) > 2

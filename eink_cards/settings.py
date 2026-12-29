@@ -16,11 +16,12 @@ from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
+LOWEST = 50  # the highest percent `low_battery` takes
 LEAST = 100_000_000  # the smallest size `keep` takes, about 300 cards
 SWITCHES = ("shuffle", "balance", "offline", "flip", "caption", "powersave")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
             "minutes": 10, "night": "off", "night_minutes": 30, "keep": 1000, "flip": True, "cards": [],
-            "caption": False, "powersave": False} | {f"{game.name}_kinds": list(game.default_kinds)
+            "caption": False, "powersave": False, "low_battery": 8} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
     "panel": "the connected e-ink panel",
@@ -34,6 +35,7 @@ ABOUT = {
     "night_minutes": "time between cards in those hours",
     "keep": "how many saved cards to keep, or how much space",
     "powersave": "on a battery, switch the Pi off between cards",
+    "low_battery": "percent of battery left at which the Pi shuts down",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
     "fit": "how a card fills the screen",
@@ -74,6 +76,10 @@ def load() -> dict:
     if (isinstance(config["night_minutes"], bool)
             or not isinstance(config["night_minutes"], (int, float)) or config["night_minutes"] <= 0):
         raise ValueError("night_minutes in deck.toml must be a number")
+    if (not isinstance(config["low_battery"], int) or isinstance(config["low_battery"], bool)
+            or not 0 <= config["low_battery"] <= LOWEST):
+        raise ValueError(f"low_battery in deck.toml must be a percent from 1 to {LOWEST}, "
+                         "or 0 for off")
     try:
         kept(config["keep"])
     except ValueError:
@@ -153,6 +159,7 @@ def options(name: str) -> str:
     return {"panel": "a name from: eink_cards panels", "games": ", ".join([*GAMES, "all"]),
             "minutes": "a number", "night_minutes": "a number",
             "night": "hours such as 21:00-09:00 or 9pm-9am, or off", "keep": "a number of cards, a size such as 24GB, or all",
+            "low_battery": f"a percent from 1 to {LOWEST}, or off",
             "source": "all, list"}.get(name, "on, off")
 
 
@@ -187,6 +194,11 @@ def _parse(name: str, words: list[str], config: dict):
         if least <= minutes <= 7 * 24 * 60:
             return int(minutes) if minutes.is_integer() else minutes
         raise ValueError(f"{name} must be a number from {least:g} (to protect the panel) to 10080")
+    if name == "low_battery":
+        if word == "off":
+            return 0
+        if word.removesuffix("%").isdecimal() and 1 <= int(word.removesuffix("%")) <= LOWEST:
+            return int(word.removesuffix("%"))
     if name == "keep":
         if word == "all":
             return 0
@@ -229,6 +241,8 @@ def table(config: dict) -> list[tuple[str, str, str]]:
             value = "on" if value else "off"
         elif name == "keep" and not value:
             value = "all"
+        elif name == "low_battery":
+            value = f"{value}%" if value else "off"
         elif isinstance(value, list):
             value = ", ".join(value)
         if name in CHOICES and name not in config:
