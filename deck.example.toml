@@ -1,5 +1,8 @@
 # Your cards and settings. `eink_cards settings`, `add` and `remove` edit this file
 # for you, or change it by hand.
+#
+# (If this file is deck.example.toml: it is only the starting point. Your own copy,
+# deck.toml, is made from it the first time, and updates never touch that one.)
 
 # Which panel is connected. `eink_cards panels` lists the choices.
 panel = "epd3in7"
@@ -30,7 +33,7 @@ balance = true
 offline = false
 
 # Minutes between cards in a slideshow, at least 3
-minutes = 3
+minutes = 10
 
 # Each panel comes with the look that suits it best (see eink_cards/panels.py).
 # Remove the # from a line below to choose for yourself.
@@ -44,7 +47,7 @@ flip = true
 # true adds the name, set and rarity beside a whole card
 caption = false
 
-# One card, "onepiece:set:OP-01" for a set, "onepiece:all" for a game, or "all".
+# One card, "onepiece:set:OP01" for a set, "onepiece:all" for a game, or "all".
 # Easiest is `eink_cards add onepiece:OP01-001`; find ids with `search`
 # and `sets`.
 cards = [

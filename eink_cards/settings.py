@@ -3,6 +3,7 @@
 A look comes from the command line, then deck.toml, then the panel's own look.
 """
 
+import shutil
 import tomllib
 from dataclasses import asdict
 from pathlib import Path
@@ -12,8 +13,10 @@ from .games import GAMES, SHOWN
 from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
+EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
+SWITCHES = ("shuffle", "balance", "offline", "flip", "caption")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
-            "minutes": 10, "flip": True,
+            "minutes": 10, "flip": True, "cards": [],
             "caption": False} | {f"{game.name}_kinds": list(game.default_kinds)
                                  for game in GAMES.values()}
 ABOUT = {
@@ -34,15 +37,35 @@ ABOUT = {
 
 
 def load() -> dict:
-    config = DEFAULTS | tomllib.loads(DECK.read_text())
-    if not config["games"] or any(name not in GAMES for name in config["games"]):
+    if not DECK.exists():
+        # deck.toml is each owner's own, so git leaves it alone and the first run makes it.
+        shutil.copyfile(EXAMPLE, DECK)
+    try:
+        config = DEFAULTS | tomllib.loads(DECK.read_text())
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"deck.toml has a mistake: {error}") from None
+    # The file is also edited by hand, so check everything a slip could break.
+    if "panel" not in config:
+        raise ValueError('deck.toml must name your panel, such as: panel = "epd3in7"')
+    get_panel(config["panel"])
+    if (not isinstance(config["games"], list) or not config["games"]
+            or any(name not in GAMES for name in config["games"])):
         raise ValueError(f"games in deck.toml must be some of {', '.join(GAMES)}")
     if config["source"] not in ("all", "list"):
         raise ValueError("source in deck.toml must be all or list")
     for game in GAMES.values():
         chosen = config[f"{game.name}_kinds"]
-        if not chosen or any(kind not in game.kinds for kind in chosen):
+        if (not isinstance(chosen, list) or not chosen
+                or any(kind not in game.kinds for kind in chosen)):
             raise ValueError(f"{game.name}_kinds in deck.toml must be some of {', '.join(game.kinds)}")
+    for name in SWITCHES:
+        if not isinstance(config[name], bool):
+            raise ValueError(f"{name} in deck.toml must be true or false")
+    if isinstance(config["minutes"], bool) or not isinstance(config["minutes"], (int, float)):
+        raise ValueError("minutes in deck.toml must be a number")
+    if (not isinstance(config["cards"], list)
+            or not all(isinstance(entry, str) for entry in config["cards"])):
+        raise ValueError("cards in deck.toml must be a list of entries in quotes")
     return config
 
 
@@ -57,7 +80,7 @@ def options(name: str) -> str:
         return ", ".join([*CHOICES[name], "default"])
     if name.endswith("_kinds"):
         return ", ".join([*GAMES[name.removesuffix("_kinds")].kinds, "all", "default"])
-    return {"panel": ", ".join(PANELS), "games": ", ".join([*GAMES, "all"]),
+    return {"panel": "a name from: eink_cards panels", "games": ", ".join([*GAMES, "all"]),
             "minutes": "a number", "source": "all, list"}.get(name, "on, off")
 
 
@@ -74,11 +97,11 @@ def _parse(name: str, words: list[str], config: dict):
             return [kind for kind in game.kinds if kind in words or "all" in words]
     if name == "source" and word in ("all", "list"):
         return word
-    if name == "panel" and words[0] in PANELS and len(words) == 1:
-        return words[0]
+    if name == "panel" and len(words) == 1:
+        return get_panel(words[0]).name  # or says which names are close
     if name in CHOICES and word in (*CHOICES[name], "default"):
         return None if word == "default" else word
-    if name in ("shuffle", "balance", "offline", "flip", "caption") and word in ("on", "off"):
+    if name in SWITCHES and word in ("on", "off"):
         return word == "on"
     if name == "minutes":
         least = get_panel(config["panel"]).cooldown / 60

@@ -1,6 +1,7 @@
 """Downloads and the on-disk cache, shared by every game."""
 
 import json
+import os
 import re
 import sys
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 CACHE = Path(__file__).resolve().parent.parent / "cache"
 offline = False  # set by the command line; True means never use the network
 LIST_DAYS = 7  # how long card lists are reused before checking for new cards
+RETRY_SECONDS = 3600  # how long to wait after a list could not be renewed
 
 
 class CatalogError(Exception):
@@ -29,6 +31,8 @@ class Unreachable(CatalogError):
 def download(url: str, tries: int = 3) -> bytes:
     if offline:
         raise Unreachable("not saved on this Pi, and offline is on")
+    if not url.startswith("https://"):  # addresses come from the services' own data
+        raise CatalogError(f"{url!r} is not a secure web address")
     # Some services (Scryfall, for one) refuse requests without these headers.
     request = urllib.request.Request(url, headers={"User-Agent": "eink-cards/0.1",
                                                    "Accept": "*/*"})
@@ -79,10 +83,19 @@ def cached(name: str, fetch, days: float | None = LIST_DAYS):
     old = path.exists()
     if not old or (days is not None and time.time() - path.stat().st_mtime > days * 86400):
         try:
-            save(path, json.dumps(fetch()).encode())
+            try:
+                data = fetch()
+            except (KeyError, IndexError, TypeError, AttributeError) as error:
+                # The service changed what it sends. Say so instead of crashing.
+                raise CatalogError(f"{name} arrived in a form this version does not "
+                                   f"understand ({error!r})") from error
+            save(path, json.dumps(data).encode())
         except CatalogError as error:
             if not old:
                 raise
             if not offline:
                 print(f"Using the saved copy of {name}: {error}", file=sys.stderr)
+                # Ask again in an hour, not for every card, to go easy on the service.
+                again = time.time() - days * 86400 + RETRY_SECONDS
+                os.utime(path, (again, again))
     return json.loads(path.read_text())

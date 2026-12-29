@@ -2,7 +2,7 @@
 
 Entries, as used in deck.toml and on the command line:
     pokemon:base1-4      one card
-    onepiece:set:OP-01   a whole set
+    onepiece:set:OP01    a whole set
     onepiece:all         a whole game
     all                  every game
 Without a game (base1-4, set:base1), Pokemon is meant.
@@ -112,7 +112,7 @@ def get_image(card: Card) -> Image.Image:
         with Image.open(path) as image:
             image.load()
             return image.copy()
-    except OSError as error:
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
         path.unlink(missing_ok=True)  # damaged download; the next try fetches it again
         raise CatalogError(f"the image for {card.ref} was damaged: {error}") from error
 

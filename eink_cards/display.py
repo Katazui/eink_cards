@@ -24,16 +24,62 @@ class DisplayError(Exception):
     """The panel could not be updated."""
 
 
+def has_driver(panel: Panel) -> bool:
+    return (VENDOR / "waveshare_epd" / f"{panel.module}.py").exists()
+
+
 def load_driver(panel: Panel):
-    if not (VENDOR / "waveshare_epd" / f"{panel.name}.py").exists():
+    """Import the panel's driver, which also takes hold of the panel's pins."""
+    if not has_driver(panel):
         raise DisplayError(f"driver missing; run: .venv/bin/python tools/fetch_driver.py {panel.name}")
     if str(VENDOR) not in sys.path:
         sys.path.insert(0, str(VENDOR))
-    return importlib.import_module(f"waveshare_epd.{panel.name}")
+    try:
+        return importlib.import_module(f"waveshare_epd.{panel.module}")
+    except Exception as error:  # a missing library, or pins that another program holds
+        raise DisplayError(f"could not start the driver ({error}); check this Pi with: "
+                           ".venv/bin/python tools/doctor.py") from error
+
+
+def _forget_driver() -> None:
+    # Once its pins are let go a loaded driver cannot be used again, so the next
+    # refresh imports it afresh.
+    for name in [name for name in sys.modules if name.split(".")[0] == "waveshare_epd"]:
+        del sys.modules[name]
 
 
 # One function per driver calling style. Waveshare's modules are not consistent,
 # so a new style means a new function here and its name in Panel.protocol.
+
+def _either(epd, *names: str):
+    """The same function is spelled differently from driver to driver."""
+    return next(getattr(epd, name) for name in names if hasattr(epd, name))
+
+
+def _mono(epd, image: Image.Image, *start) -> None:
+    epd.init(*start)
+    epd.display(epd.getbuffer(image.convert("1")))
+
+
+def _mono_full(epd, image: Image.Image) -> None:
+    _mono(epd, image, 0)  # 0 asks for a full refresh rather than a partial one
+
+
+def _mono_lut(epd, image: Image.Image) -> None:
+    _mono(epd, image, epd.lut_full_update)
+
+
+def _mono_1in02(epd, image: Image.Image) -> None:
+    epd.Init()
+    epd.display(epd.getbuffer(image.convert("1")))
+
+
+def _mono_3in52(epd, image: Image.Image) -> None:
+    _mono(epd, image)
+    # This driver only loads the picture; the refresh is asked for separately.
+    epd.lut_GC()
+    epd.refresh()
+
 
 def _gray4_3in7(epd, image: Image.Image) -> None:
     epd.init(0)
@@ -41,16 +87,17 @@ def _gray4_3in7(epd, image: Image.Image) -> None:
 
 
 def _gray4(epd, image: Image.Image) -> None:
-    epd.init_4Gray() if hasattr(epd, "init_4Gray") else epd.Init_4Gray()
-    epd.display_4Gray(epd.getbuffer_4Gray(image.convert("L")))
+    _either(epd, "init_4Gray", "Init_4Gray", "init_4GRAY")()
+    _either(epd, "display_4Gray", "display_4GRAY")(epd.getbuffer_4Gray(image.convert("L")))
 
 
 def _red_layer(epd, image: Image.Image) -> None:
     # Two 1-bit layers; 0 means "put ink here" in both. The input holds only pure
-    # black, white and red, so black is where red is 0 and red is where only green is.
-    red, green, _ = image.split()
+    # black, white and red (or yellow), so black is where red is 0 and the colour
+    # is where red is not matched by blue.
+    red, _, blue = image.split()
     is_black = red
-    is_red = ImageChops.add(green, ImageChops.invert(red))
+    is_red = ImageChops.add(blue, ImageChops.invert(red))
     epd.init()
     epd.display(epd.getbuffer(is_black.convert("1")), epd.getbuffer(is_red.convert("1")))
 
@@ -60,15 +107,17 @@ def _colour(epd, image: Image.Image) -> None:
     epd.display(epd.getbuffer(image))
 
 
-PROTOCOLS = {"gray4_3in7": _gray4_3in7, "gray4": _gray4, "red_layer": _red_layer,
-             "colour": _colour}
+PROTOCOLS = {"mono": _mono, "mono_full": _mono_full, "mono_lut": _mono_lut,
+             "mono_1in02": _mono_1in02, "mono_3in52": _mono_3in52, "gray4_3in7": _gray4_3in7,
+             "gray4": _gray4, "red_layer": _red_layer, "colour": _colour}
 
 
 @contextmanager
 def _time_limit(seconds: int):
     # Waveshare's drivers wait on the BUSY pin forever if the panel never answers.
     def stop(*_):
-        raise DisplayError(f"the panel stayed busy for {seconds}s; check the cable and panel name")
+        raise DisplayError(f"the panel did not finish in {seconds}s; check the cable, and that "
+                           "the panel setting is your exact model and version")
 
     previous = signal.signal(signal.SIGALRM, stop)
     signal.alarm(seconds)
@@ -124,19 +173,31 @@ def show(frame: Frame) -> None:
     """Draw the frame, then put the panel to sleep. The picture stays."""
     panel = frame.panel
     if not SPI.exists():
-        raise DisplayError("SPI is off; run ./setup.sh (or: sudo raspi-config nonint do_spi 0)")
-    driver, image = load_driver(panel), frame.for_driver()
+        raise DisplayError("there is no SPI connection here; on a Pi run ./setup.sh, and on "
+                           "another computer add --out card.png to save a picture instead")
+    if not has_driver(panel):
+        load_driver(panel)  # explains how to get it
+    image = frame.for_driver()
     with _turn(panel):
-        send(driver, panel, image)
+        # Loaded only now, because a driver holds the panel's pins from the moment
+        # it is imported and another command may have been using them until here.
+        send(load_driver(panel), panel, image)
 
 
 def send(driver, panel: Panel, image: Image.Image) -> None:
-    epd = driver.EPD()
+    # Some drivers send one byte at a time, so a big panel on a slow Pi takes minutes.
+    limit = TIMEOUT_SECONDS * max(1, panel.width * panel.height // 100_000)
     try:
-        with _time_limit(TIMEOUT_SECONDS):
+        with _time_limit(limit):
+            epd = driver.EPD()
             PROTOCOLS[panel.protocol](epd, image)
             # Leaving a panel powered can damage it, so always finish with sleep.
-            epd.sleep()
-    except BaseException:
-        driver.epdconfig.module_exit()  # cuts power to the panel
-        raise
+            _either(epd, "sleep", "Sleep")()
+    finally:
+        # Cuts power and lets go of the pins, also after an error. Most drivers cut
+        # power in sleep() already, and doing it twice is harmless; letting go is
+        # what allows the next command, in this program or another, to use the panel.
+        try:
+            driver.epdconfig.module_exit(cleanup=True)
+        finally:
+            _forget_driver()

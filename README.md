@@ -1,42 +1,76 @@
-# eink_cards
+# 🃏 eink_cards
 
-Shows trading cards on an e-ink display connected to a Raspberry Pi. Built for a Pi 3A+ and Waveshare's 3.7" black/white/gray panel, and ready for other sizes and colour panels.
+**Turn a Raspberry Pi and an e-ink screen into a little frame that shows trading cards.** One card at a time, a new one every few minutes, no glow and almost no power. Pokémon and One Piece out of the box, Magic and Yu-Gi-Oh! when you switch them on.
 
-| Game | Name in commands | Shown at first | Cards and images from |
-|---|---|---|---|
-| Pokemon | `pokemon` | yes | [TCGdex](https://tcgdex.dev) |
-| One Piece | `onepiece` | yes | [OPTCG API](https://optcgapi.com) |
-| Magic: The Gathering | `magic` | no | [Scryfall](https://scryfall.com) |
-| Yu-Gi-Oh | `yugioh` | no | [YGOPRODeck](https://ygoprodeck.com) |
+![The made-up sample card as six kinds of panel show it](docs/panels.png)
 
-These services are free and need no account. [More games](#add-a-game) can be added with one file each.
+*The built-in sample card, as six kinds of panel show it. No real card art is in this project.*
 
-## Set up
+- 🎴 **Every card, or just yours.** Shuffle through whole games, or keep a list of favourites.
+- 🖥️ **85 Waveshare panels.** Black and white, grays, red, yellow, and 4, 6 or 7 colours.
+- 📴 **Works offline.** Save cards ahead of time and it carries on without Wi-Fi.
+- 🛟 **Kind to the panel.** It rests between refreshes and always powers the panel down.
+- 🤝 **Kind to the card sites.** One image at a time, saved once, never asked for twice.
 
-1. Turn the Pi off and connect the panel. A HAT plugs straight onto the 40 pins. With loose wires:
+> 🙏 **Inspired by [zeroshot](https://www.youtube.com/@zeroshotrobots)** and the video [*I built an e-ink Pokemon card that holds EVERY card*](https://www.youtube.com/watch?v=YPbzR0cAHUI). Go and watch it, it is the reason this exists.
 
-   | Panel | Pi pin | GPIO |
-   |---|---|---|
-   | VCC | 1 | 3.3 V |
-   | GND | 6 | ground |
-   | DIN | 19 | 10 |
-   | CLK | 23 | 11 |
-   | CS | 24 | 8 |
-   | DC | 22 | 25 |
-   | RST | 11 | 17 |
-   | BUSY | 18 | 24 |
-   | PWR (if present) | 12 | 18 |
+## 📑 Contents
 
-2. Run `./setup.sh`. It installs packages, turns on SPI and checks the result.
-3. Run `.venv/bin/python tools/test_pattern.py`. You should see four labelled bars from black to white.
+[What you need](#-what-you-need) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
 
-## Show cards
+## 🛒 What you need
 
-These work from any folder. Run `eink_cards --help` to see every command.
+| | |
+|---|---|
+| 🍓 A Raspberry Pi with the 40-pin header | Built on a Pi 3A+. A Zero 2 W, 3, 4 or 5 should work the same way. |
+| 🖥️ A Waveshare e-Paper panel | One of the [supported panels](#%EF%B8%8F-supported-panels), as a HAT or with its driver board. |
+| 💾 A microSD card | With Raspberry Pi OS 12 (Bookworm) or newer. The Lite version is enough. |
+| 📶 Wi-Fi | To fetch cards. After that it can run [without](#-without-a-connection). |
+
+Want a case? [`case/HANDOFF.md`](case/HANDOFF.md) is a design brief with the measurements for the 3.7" panel on a Pi 3A+.
+
+## 🚀 Set up
+
+**1. Connect the panel**, with the Pi switched off. A HAT plugs straight onto the 40 pins. With loose wires:
+
+| Panel | Pi pin | GPIO |
+|---|---|---|
+| VCC | 1 | 3.3 V |
+| GND | 6 | ground |
+| DIN | 19 | 10 |
+| CLK | 23 | 11 |
+| CS | 24 | 8 |
+| DC | 22 | 25 |
+| RST | 11 | 17 |
+| BUSY | 18 | 24 |
+| PWR (if present) | 12 | 18 |
+
+**2. Download and install.** On the Pi:
+
+```bash
+sudo apt-get install -y git
+git clone https://github.com/Katazui/eink_cards.git
+cd eink_cards
+./setup.sh
+```
+
+`setup.sh` asks **which panel you have**. Look at the back of the panel for the size, the letter and the version, such as *7.5inch e-Paper (B) V2*, and type the matching name from the list it shows. Then it installs what is needed, turns on SPI, downloads Waveshare's driver for that panel, checks the result, and starts the slideshow.
+
+> ⚠️ Pick the exact model **and version**. Two panels of one size can need different drivers, and the wrong one shows rubbish or nothing.
+
+**3. Check the picture.** Run `.venv/bin/python tools/test_pattern.py`. You should see one labelled bar for each of your panel's inks.
+
+That is it. 🎉 A card appears within a minute, and from now on the slideshow starts whenever the Pi does.
+
+If `eink_cards` is "not found" straight after setting up, log out and in again once.
+
+## 🎴 Show cards
+
+These work from any folder. `eink_cards --help` lists every command.
 
 ```bash
 eink_cards show charizard                    # by name; pick from a list if several match
-eink_cards next                              # the next card in your list
+eink_cards next                              # the next card
 eink_cards again                             # redraw the current card
 eink_cards slideshow                         # keep changing cards
 eink_cards slideshow --list                  # only the cards in your list
@@ -44,11 +78,11 @@ eink_cards slideshow --cards pokemon:set:base1
 eink_cards clear                             # blank the panel before storing it
 ```
 
-Add `--out card.png` to save a preview instead of using the panel.
+Add `--out card.png` to save a picture instead of using the panel.
 
-The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits and then draws.
+⏳ The panel rests at least 3 minutes between refreshes, as Waveshare advises. If you run a command sooner, even from another terminal, it waits its turn and then draws.
 
-### Without a connection
+### 📴 Without a connection
 
 Each image is downloaded once and then reused; the newest 1,000 are kept. To stock up while you have a connection:
 
@@ -63,7 +97,7 @@ eink_cards offline off
 
 `download` follows your settings for games, types and shuffle. If the connection drops during a slideshow, it shows saved cards until the connection is back, even with `offline` off.
 
-### Start with the Pi
+### 🔁 Start with the Pi
 
 `./setup.sh` makes the slideshow start by itself whenever the Pi turns on. By default it goes through every card in random order.
 
@@ -76,7 +110,7 @@ journalctl --user -u eink_cards -n 20        # what it has been doing
 
 Other commands still work while it runs, and it picks up changed settings by itself.
 
-## Your list
+## 📋 Your list
 
 Every card is shown by default. To show only your own list, run `eink_cards settings source list`.
 
@@ -93,7 +127,16 @@ eink_cards sets jungle                       # find a set's id
 
 Images download as each card comes up.
 
-## Choose games and types of card
+## 🎮 Choose games and types of card
+
+| Game | Name in commands | Shown at first | Cards and images from |
+|---|---|---|---|
+| Pokémon | `pokemon` | yes | [TCGdex](https://tcgdex.dev) |
+| One Piece | `onepiece` | yes | [TCGCSV](https://tcgcsv.com), with pictures from [TCGplayer](https://www.tcgplayer.com) |
+| Magic: The Gathering | `magic` | no | [Scryfall](https://scryfall.com) |
+| Yu-Gi-Oh! | `yugioh` | no | [YGOPRODeck](https://ygoprodeck.com) |
+
+These services are free and need no account.
 
 ```bash
 eink_cards games                             # which games are shown
@@ -101,7 +144,7 @@ eink_cards games pokemon onepiece magic      # show these
 eink_cards games all
 
 eink_cards kinds                             # which types of card are shown
-eink_cards kinds pokemon pokemon supporter   # Pokemon and supporters
+eink_cards kinds pokemon pokemon supporter   # Pokémon and supporters
 eink_cards kinds onepiece all                # every type of One Piece card
 eink_cards kinds onepiece default            # back to the start
 ```
@@ -113,11 +156,11 @@ eink_cards kinds onepiece default            # back to the start
 | `magic` | `creature` `planeswalker` `battle` `land` `artifact` `enchantment` `instant` `sorcery` `other` | `creature` `planeswalker` |
 | `yugioh` | `monster` `spell` `trap` `other` | `monster` |
 
-Types apply to `next` and `slideshow`. Cards you added to your list one by one are always shown. `other` for Pokemon is mostly trainers from the oldest sets, which have no type.
+Types apply to `next` and `slideshow`. Cards you added to your list one by one are always shown. `other` for Pokémon is mostly trainers from the oldest sets, which have no type.
 
 Magic cards always keep their own shape, whatever `fit` says, because Scryfall asks that its images are not stretched, cropped or sharpened.
 
-## Settings
+## ⚙️ Settings
 
 ```bash
 eink_cards settings                          # see them all
@@ -128,7 +171,7 @@ eink_cards settings fit default              # back to the panel's own look
 
 | Setting | Choices |
 |---|---|
-| `panel` | the connected panel (see below) |
+| `panel` | the connected panel (see [below](#%EF%B8%8F-supported-panels)) |
 | `games` | which games `next` and `slideshow` show, or `all` |
 | `source` | `all` for every card of those games, `list` for only your list |
 | `shuffle` | `on` for random order, each card once before any repeats (except with `balance`) |
@@ -144,38 +187,269 @@ eink_cards settings fit default              # back to the panel's own look
 
 `games`, `shuffle`, `flip` and `caption` also work on their own, such as `eink_cards flip off`. For one command only, add an option such as `--flip`, `--fit whole` or `--game onepiece`.
 
-`fit`, `background`, `dither` and `orientation` start with what suits the panel best; the 3.7" panel stretches cards to fill its screen. `.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`. Everything is stored in `deck.toml`, which you can also edit by hand.
+`fit`, `background`, `dither` and `orientation` start with what suits the panel best; the 3.7" panel stretches cards to fill its screen. `.venv/bin/python tools/compare_fits.py onepiece:OP01-001` saves every fit side by side in `out/fits.png`.
 
 The defaults are every card, shuffled, turned 180°, every 10 minutes.
 
-## Use another panel
+📝 Everything is stored in `deck.toml`, which you can also edit by hand. It is yours: it is made from `deck.example.toml` the first time, and updating the project never touches it.
+
+## 🖥️ Supported panels
+
+**85 panels**: every one that Waveshare publishes a Raspberry Pi Python driver for and that uses the usual wiring.
 
 ```bash
-eink_cards panels                            # supported panels
-.venv/bin/python tools/fetch_driver.py epd7in3e                  # download its driver
+eink_cards panels                            # all of them
+eink_cards panels 7.5                        # only those that mention 7.5
+eink_cards panels red
+eink_cards settings panel epd7in3e           # change yours
+.venv/bin/python tools/fetch_driver.py epd7in3e    # then download its driver
 ```
 
-Then choose it with `eink_cards settings panel epd7in3e`. Only the 3.7" panel has been used on real hardware. The others are tested against Waveshare's drivers with a simulated connection.
+| Inks | Waveshare's letter | Panels |
+|---|---|---|
+| ⚫⚪ Black and white | none, or D | 17 |
+| ⚫🔘⚪ Four grays | none, or K | 13 |
+| ⚫⚪🔴 Black, white and red | B | 22 |
+| ⚫⚪🟡 Black, white and yellow | C | 6 |
+| ⚫⚪🟡🔴 Four colours | G, H | 21 |
+| ⚫⚪🟡🔴🔵🟢 Six colours (Spectra 6) | E | 3 |
+| ⚫⚪🟢🔵🔴🟡🟠 Seven colours (ACeP) | F | 3 |
 
-### Share the best look for your panel
+**How sure is "supported"?** ✅ marks a panel that someone has seen working on the real thing. So far that is only the 3.7". Every other panel is checked by running Waveshare's real driver against a pretend connection: the picture has the right size, every ink reaches the driver as something different, and white is what the driver itself calls white. That catches wiring-in-software mistakes, but it is not the same as seeing it. **If you try one, please [say how it went](https://github.com/Katazui/eink_cards/issues)**, working or not.
 
-If you own a panel, please send in what works best on it. In `eink_cards/panels.py`, add a `look` to its entry:
+<details>
+<summary><b>⚫⚪ Black and white (17)</b></summary>
 
-```python
-Panel("epd3in7", '3.7" 4 grays', 280, 480, GRAY4, "gray4_3in7",
-      look=Look(fit="stretch")),
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 1.02" black/white | `epd1in02` | 80 × 128 |
+| 1.54" black/white (V1) | `epd1in54` | 200 × 200 |
+| 1.54" black/white (V2) | `epd1in54_V2` | 200 × 200 |
+| 2.13" black/white (V1) | `epd2in13` | 122 × 250 |
+| 2.13" black/white (V2) | `epd2in13_V2` | 122 × 250 |
+| 2.13" black/white (V3) | `epd2in13_V3` | 122 × 250 |
+| 2.13" black/white (V4) | `epd2in13_V4` | 122 × 250 |
+| 2.13" black/white, flexible (D) | `epd2in13d` | 104 × 212 |
+| 2.66" black/white | `epd2in66` | 152 × 296 |
+| 2.9" black/white (V1) | `epd2in9` | 128 × 296 |
+| 2.9" black/white, flexible (D) | `epd2in9d` | 128 × 296 |
+| 3.52" black/white | `epd3in52` | 240 × 360 |
+| 5" black/white | `epd5in0` | 960 × 552 |
+| 5.83" black/white (V1) | `epd5in83` | 600 × 448 |
+| 7.5" black/white (V1) | `epd7in5` | 640 × 384 |
+| 7.5" black/white (V2, older) | `epd7in5_V2_old` | 800 × 480 |
+| 7.5" black/white (HD) | `epd7in5_HD` | 880 × 528 |
+
+</details>
+
+<details>
+<summary><b>⚫🔘⚪ Four grays (13)</b></summary>
+
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 2.7" 4 grays (V1) | `epd2in7` | 176 × 264 |
+| 2.7" 4 grays (V2) | `epd2in7_V2` | 176 × 264 |
+| 2.9" 4 grays (V2) | `epd2in9_V2` | 128 × 296 |
+| 2.9" 4 grays (V3) | `epd2in9_V3` | 128 × 296 |
+| 3.7" 4 grays ✅ | `epd3in7` | 280 × 480 |
+| 3.97" 4 grays | `epd3in97` | 800 × 480 |
+| 4.2" 4 grays (V1) | `epd4in2` | 400 × 300 |
+| 4.2" 4 grays (V2) | `epd4in2_V2` | 400 × 300 |
+| 4.26" 4 grays | `epd4in26` | 800 × 480 |
+| 5.79" 4 grays | `epd5in79` | 792 × 272 |
+| 5.83" 4 grays (V2) | `epd5in83_V2` | 648 × 480 |
+| 7.5" 4 grays (V2) | `epd7in5_V2` | 800 × 480 |
+| 13.3" 4 grays (K) | `epd13in3k` | 960 × 680 |
+
+</details>
+
+<details>
+<summary><b>⚫⚪🔴 Black, white and red (22)</b></summary>
+
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 1.54" black/white/red (B, V1) | `epd1in54b` | 200 × 200 |
+| 1.54" black/white/red (B, V2) | `epd1in54b_V2` | 200 × 200 |
+| 2.13" black/white/red (B, V1) | `epd2in13bc` | 104 × 212 |
+| 2.13" black/white/red (B, V3) | `epd2in13b_V3` | 104 × 212 |
+| 2.13" black/white/red (B, V4) | `epd2in13b_V4` | 122 × 250 |
+| 2.15" black/white/red (B) | `epd2in15b` | 160 × 296 |
+| 2.66" black/white/red (B) | `epd2in66b` | 152 × 296 |
+| 2.7" black/white/red (B, V1) | `epd2in7b` | 176 × 264 |
+| 2.7" black/white/red (B, V2) | `epd2in7b_V2` | 176 × 264 |
+| 2.9" black/white/red (B, V1) | `epd2in9bc` | 128 × 296 |
+| 2.9" black/white/red (B, V3) | `epd2in9b_V3` | 128 × 296 |
+| 2.9" black/white/red (B, V4) | `epd2in9b_V4` | 128 × 296 |
+| 3.52" black/white/red (B) | `epd3in52b` | 240 × 360 |
+| 4.2" black/white/red (B, V1) | `epd4in2bc` | 400 × 300 |
+| 5.79" black/white/red (B) | `epd5in79b` | 792 × 272 |
+| 5.83" black/white/red (B, V1) | `epd5in83bc` | 600 × 448 |
+| 5.83" black/white/red (B, V2) | `epd5in83b_V2` | 648 × 480 |
+| 7.5" black/white/red (B, V1) | `epd7in5bc` | 640 × 384 |
+| 7.5" black/white/red (B, V2, older) | `epd7in5b_V2_old` | 800 × 480 |
+| 7.5" black/white/red (B, V2) | `epd7in5b_V2` | 800 × 480 |
+| 7.5" black/white/red (B, HD) | `epd7in5b_HD` | 880 × 528 |
+| 13.3" black/white/red (B) | `epd13in3b` | 960 × 680 |
+
+</details>
+
+<details>
+<summary><b>⚫⚪🟡 Black, white and yellow (6)</b></summary>
+
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 1.54" black/white/yellow (C) | `epd1in54c` | 152 × 152 |
+| 2.13" black/white/yellow (C) | `epd2in13c` | 104 × 212 |
+| 2.9" black/white/yellow (C) | `epd2in9c` | 128 × 296 |
+| 4.2" black/white/yellow (C) | `epd4in2c` | 400 × 300 |
+| 5.83" black/white/yellow (C) | `epd5in83c` | 600 × 448 |
+| 7.5" black/white/yellow (C) | `epd7in5c` | 640 × 384 |
+
+</details>
+
+<details>
+<summary><b>⚫⚪🟡🔴 Four colours (21)</b></summary>
+
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 1.54" 4 colours (G, V1) | `epd1in54g` | 200 × 200 |
+| 1.54" 4 colours (G, V2) | `epd1in54g_V2` | 200 × 200 |
+| 1.64" 4 colours (G) | `epd1in64g` | 168 × 168 |
+| 2.13" 4 colours (G, V1) | `epd2in13g` | 122 × 250 |
+| 2.13" 4 colours (G, V2) | `epd2in13g_V2` | 122 × 250 |
+| 2.15" 4 colours (G) | `epd2in15g` | 160 × 296 |
+| 2.36" 4 colours (G) | `epd2in36g` | 168 × 296 |
+| 2.66" 4 colours (G) | `epd2in66g` | 184 × 360 |
+| 2.9" 4 colours (G) | `epd2in9g` | 128 × 296 |
+| 3.0" 4 colours (G) | `epd3in0g` | 168 × 400 |
+| 3.5" 4 colours (G, V1) | `epd3in5g` | 184 × 384 |
+| 3.5" 4 colours (G, V2) | `epd3in5g_V2` | 184 × 384 |
+| 3.7" 4 colours (G) | `epd3in7g` | 240 × 416 |
+| 4.2" 4 colours (G) | `epd4in2g` | 400 × 300 |
+| 4.37" 4 colours (G) | `epd4in37g` | 512 × 368 |
+| 5.79" 4 colours (G) | `epd5in79g` | 792 × 272 |
+| 5.83" 4 colours (G) | `epd5in83g` | 648 × 480 |
+| 7.3" 4 colours (G) | `epd7in3g` | 800 × 480 |
+| 7.5" 4 colours (H, V1) | `epd7in5h` | 800 × 480 |
+| 7.5" 4 colours (H, V2) | `epd7in5h_V2` | 800 × 480 |
+| 10.2" 4 colours (G) | `epd10in2g` | 960 × 640 |
+
+</details>
+
+<details>
+<summary><b>🌈 Six and seven colours (6)</b></summary>
+
+| Panel | Name to use | Pixels |
+|---|---|---|
+| 3.6" 6 colours (E) | `epd3in6e` | 400 × 600 |
+| 4" 6 colours (E) | `epd4in0e` | 400 × 600 |
+| 7.3" 6 colours (E) | `epd7in3e` | 800 × 480 |
+| 4.01" 7 colours (F) | `epd4in01f` | 640 × 400 |
+| 5.65" 7 colours (F) | `epd5in65f` | 600 × 448 |
+| 7.3" 7 colours (F) | `epd7in3f` | 800 × 480 |
+
+</details>
+
+**Not supported**, and why:
+
+- **4.2" (B) V2** needs a compiled library of Waveshare's that this project does not download. The older 4.2" (B) works.
+- **3.97" (G)**: Waveshare's Python driver for it stops with an error while starting.
+- **10.85" and 13.3" (E)** come with their own connection code, which differs from the rest.
+- **The 12.48" and panels driven by an IT8951 board** are not part of the Waveshare library this project uses.
+
+## 🛟 Looking after the panel
+
+E-ink is tough in some ways and fragile in others. The project does the first three for you:
+
+- ⏳ **It waits 3 minutes between refreshes.** Waveshare advises at least 180 seconds. Every command shares one timer, so you cannot refresh too fast by accident.
+- 😴 **It always puts the panel to sleep** and cuts its power after drawing, also when something goes wrong or the Pi shuts down. A panel left powered can be damaged for good.
+- 🛑 **It gives up on a panel that does not answer**, instead of hanging with the power on.
+- 🔄 **Let it change at least once a day.** Waveshare advises a refresh every 24 hours. A running slideshow does that by itself.
+- 📦 **Before storing it, run `eink_cards clear`.** A picture left for months can leave a ghost.
+- 🌡️ **Keep it at room temperature**, out of the sun. Colour panels are fussier than black and white ones; the 7-colour ones are rated for 15 to 35 °C. Your panel's page on [Waveshare's wiki](https://www.waveshare.com/wiki/Main_Page) has its numbers.
+- 🤏 **The glass is thin and the ribbon cable tears.** Do not press on the screen or fold the cable.
+
+## 🩺 When something goes wrong
+
+Start here. It checks SPI, permissions, libraries and the driver, and says how to fix each one:
+
+```bash
+.venv/bin/python tools/doctor.py
 ```
 
-You can also set `cooldown`, the least seconds between refreshes, if the maker advises something other than 180. If shades or colours look wrong, compare the panel with `tools/test_pattern.py` and correct the `seen` values. A panel that is not listed needs its own entry with its Waveshare driver name, size and inks.
+| What you see | What to do |
+|---|---|
+| Nothing changes on the panel | `journalctl --user -u eink_cards -n 20` shows what the slideshow last said. |
+| `the panel did not finish in …s` | Check the cable, and that `eink_cards settings panel` is your exact model and version. |
+| `driver missing` | `.venv/bin/python tools/fetch_driver.py` and your panel's name. |
+| `Drawing in 140s` | Nothing is wrong. It is waiting out the 3 minutes. |
+| Rubbish, stripes or a faint picture | Usually the wrong panel version. Try the other versions of your size. |
+| Upside down | `eink_cards flip off` (or `on`). |
+| Shades or colours look off | Compare with `tools/test_pattern.py`, and see [share the best look](#share-the-best-look-for-your-panel). |
+| `a slideshow is already running` | It started with the Pi. Stop it with `eink_cards autostart off`. |
+| `eink_cards: command not found` | Log out and in again, or use `bin/eink_cards` from the project folder. |
+| `deck.toml has a mistake` | A slip while editing by hand. The message says where. To start over, delete `deck.toml`. |
 
-## Add a game
+### 🔄 Updating
 
-1. Copy `eink_cards/games/pokemon.py` and fill in the functions described in `eink_cards/games/base.py` for the new service.
-2. List the class in `eink_cards/games/__init__.py`.
+```bash
+cd eink_cards
+git pull
+./setup.sh
+```
 
-Everything else (commands, settings, caching and drawing) then works with it. Read the service's rules on request limits and images first. If it does not allow images to be altered, set `unaltered = True`.
+Your `deck.toml` and your saved cards stay as they are.
 
-## Tools
+## 💻 Try it without a Pi
+
+Everything except the panel itself runs on any computer with Python 3.11 or newer, which is handy for trying looks and for working on the code:
+
+```bash
+git clone https://github.com/Katazui/eink_cards.git
+cd eink_cards
+python3 -m venv .venv
+.venv/bin/python -m pip install 'pillow>=11' pytest
+bin/eink_cards show sample --out out/sample.png              # the made-up test card
+bin/eink_cards show charizard --panel epd7in3e --out out/card.png
+.venv/bin/python tools/preview_panels.py                     # the test card on every panel
+.venv/bin/python tools/fetch_driver.py all                   # Waveshare's drivers, for the tests
+.venv/bin/python -m pytest -q                                # no panel or network needed
+```
+
+## 🧠 How it works
+
+A card goes through the files in this order:
+
+```
+you type a name          pick.py      turns it into an entry such as onepiece:OP01-001
+   │
+deck.toml ──────────►    deck.py      your list, edited one line at a time so comments survive
+   │                     settings.py  every setting, checked; decides the look
+   ▼
+catalog.py               finds cards and images in any game, and keeps the saved images tidy
+   │
+games/*.py               one file per game: pokemon, onepiece, magic, yugioh
+   │                     web.py       downloads politely and saves everything in cache/
+   ▼
+render.py                fits the card on a canvas the size of your panel, lifts the contrast
+   │
+dither.py                reduces it to the few inks the panel has
+   ▼
+display.py               hands it to Waveshare's driver, waits its turn, powers the panel down
+                         (or --out saves a PNG instead)
+```
+
+| File | What it is for |
+|---|---|
+| `eink_cards/__main__.py` | The commands. |
+| `eink_cards/panels.py` | Every panel: size, inks, calling style and best look. One line each. |
+| `eink_cards/display.py` | The only code that touches the hardware. The 3-minute rest lives here. |
+| `eink_cards/service.py` | Starting with the Pi, as a systemd service of your user. |
+| `eink_cards/sample.py` | The made-up card used by tests and previews. |
+| `deck.example.toml` | What a new `deck.toml` starts as. |
+| `tests/test_project.py` | The tests, including every panel's real driver on a pretend connection. |
+| `tools/` | Helpers, listed below. |
+| `cache/`, `vendor/`, `out/` | Saved cards, Waveshare's drivers, previews. Made as needed, never in git. |
 
 | Tool | What it does |
 |---|---|
@@ -183,6 +457,56 @@ Everything else (commands, settings, caching and drawing) then works with it. Re
 | `tools/test_pattern.py` | Shows every ink, to check wiring and shades |
 | `tools/preview_panels.py` | Saves the test card as each panel would show it |
 | `tools/compare_fits.py` | Saves whole, cropped and stretched versions side by side |
-| `tools/fetch_driver.py` | Downloads a panel's Waveshare driver |
+| `tools/fetch_driver.py` | Downloads a panel's Waveshare driver, or `all` of them |
 
-The cards and their artwork belong to their owners. This is an unofficial personal project, and no card images are included.
+[`CLAUDE.md`](CLAUDE.md) has the finer points, for people and for coding assistants.
+
+## 🧩 Add a game or a panel
+
+### Share the best look for your panel
+
+If you own a panel, please send in what works best on it. In `eink_cards/panels.py`, add a `look` to its entry, and `proven=True` once you have seen it work:
+
+```python
+Panel("epd3in7", '3.7" 4 grays', 280, 480, GRAY4, "gray4_3in7",
+      look=Look(fit="stretch"), proven=True),
+```
+
+You can also set `cooldown`, the least seconds between refreshes, if the maker advises something other than 180. If shades or colours look wrong, compare the panel with `tools/test_pattern.py` and correct the `seen` values.
+
+### Add a panel
+
+A panel that is not listed needs one entry in `eink_cards/panels.py`: its Waveshare driver name, size, inks and calling style. Most new panels call their driver like one that is already there. If Waveshare keeps the driver outside its main library, also add its folder to `ELSEWHERE` in `tools/fetch_driver.py`. Then run the tests; they try your entry against the real driver.
+
+### Add a game
+
+1. Copy `eink_cards/games/pokemon.py` and fill in the functions described in `eink_cards/games/base.py` for the new service.
+2. List the class in `eink_cards/games/__init__.py`.
+
+Everything else (commands, settings, caching and drawing) then works with it. Read the service's rules on request limits and images first. If it does not allow images to be altered, set `unaltered = True`.
+
+Ideas, fixes and photos of your build are all welcome as [issues](https://github.com/Katazui/eink_cards/issues) or pull requests. Please run `.venv/bin/python -m pytest -q` first.
+
+## 🙏 Thanks
+
+- 🎬 **[zeroshot](https://www.youtube.com/@zeroshotrobots)**, whose video [*I built an e-ink Pokemon card that holds EVERY card*](https://www.youtube.com/watch?v=YPbzR0cAHUI) started all this.
+- 🖥️ **[Waveshare](https://github.com/waveshareteam/e-Paper)**, for the panels and for publishing their drivers. They are downloaded when you set up, not copied into this project.
+- 🗂️ **[TCGdex](https://tcgdex.dev)**, **[TCGCSV](https://tcgcsv.com)**, **[Scryfall](https://scryfall.com)** and **[YGOPRODeck](https://ygoprodeck.com)**, who run free card databases for everyone. If you enjoy this, consider supporting them.
+
+## ⚖️ Licence and small print
+
+**For personal, non-commercial use only.** Everything here (the code, the documents and the case design) is © 2026 Katazui and offered under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+- ✅ **Build it, change it, share it**, for yourself and for free. Hobby projects, learning and gifts are all fine.
+- 🙏 **Keep the credit.** Every copy and every changed version must come with the [licence](LICENSE) and this line: `Required Notice: Copyright (c) 2026 Katazui (https://github.com/Katazui/eink_cards)`. If you changed it, please say what you changed.
+- 🚫 **No commercial use.** Do not sell it, sell devices that run it, or make it part of a paid product or service.
+
+That is a summary; the [licence](LICENSE) itself is what counts. If you show off something made with it, a link back to this page is much appreciated. 💛
+
+**The cards are not mine, or yours.** Card names, artwork and logos belong to their owners. No card images are part of this project: each one is downloaded to your own Pi when it is shown, and stays there. Please keep it personal: do not sell devices loaded with card art, and do not use this to copy a whole catalogue.
+
+This is an unofficial fan project. It is not affiliated with, endorsed or sponsored by The Pokémon Company, Nintendo, Creatures, GAME FREAK, Bandai, Shueisha, Toei Animation, Konami, Wizards of the Coast, Waveshare, or any of the card services above. All trademarks belong to their owners.
+
+eink_cards is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+
+The software comes with no warranty. E-ink panels can be damaged by careless use; the safeguards above reduce that risk but cannot remove it.

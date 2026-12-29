@@ -7,7 +7,6 @@
 
 import argparse
 import sys
-import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -15,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eink_cards import settings  # noqa: E402
 from eink_cards.display import DisplayError, show  # noqa: E402
 from eink_cards.panels import PANELS, get_panel  # noqa: E402
 from eink_cards.render import canvas_size, to_frame  # noqa: E402
@@ -39,8 +39,8 @@ def pattern(panel) -> Image.Image:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--panel", choices=PANELS,
-                        default=tomllib.loads((ROOT / "deck.toml").read_text())["panel"])
+    parser.add_argument("--panel", choices=PANELS, metavar="PANEL",
+                        default=settings.load()["panel"], help="default: the one in deck.toml")
     parser.add_argument("--out", metavar="PNG")
     args = parser.parse_args()
     panel = get_panel(args.panel)

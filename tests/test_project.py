@@ -1,10 +1,12 @@
 import importlib
+import importlib.util
 import io
 import json
 import os
 import re
 import signal
 import sys
+import time
 import tomllib
 import types
 
@@ -14,7 +16,7 @@ from PIL import Image
 from eink_cards import __main__ as cli
 from eink_cards import catalog, deck, display, pick, service, settings, web as net
 from eink_cards.dither import dither
-from eink_cards.games import GAMES, SHOWN, magic, pokemon
+from eink_cards.games import GAMES, SHOWN, magic, onepiece, pokemon
 from eink_cards.panels import CHOICES, PANELS, WHITE, Look
 from eink_cards.render import compose, render, to_frame
 from eink_cards.sample import LINES, sample_card
@@ -32,7 +34,7 @@ def test_frame_has_native_size_and_only_real_inks(panel, orientation):
     assert image.size == (panel.width, panel.height)
     assert {c for _, c in image.getcolors()} <= {ink.code for ink in panel.inks}
     width, height = frame.preview().size
-    assert (height > width) == (orientation == "portrait")
+    assert panel.width == panel.height or (height > width) == (orientation == "portrait")
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -112,6 +114,7 @@ def test_every_panel_recommends_allowed_settings():
         for key, values in CHOICES.items():
             assert getattr(panel.look, key) in values
         assert panel.cooldown >= 60
+        assert panel.protocol in display.PROTOCOLS
 
 
 @pytest.mark.parametrize("flags, expected", [([], False), (["--caption"], True)])
@@ -135,8 +138,10 @@ def test_flip_turns_the_picture_but_not_the_preview():
 
 @pytest.fixture(autouse=True)
 def system(monkeypatch, tmp_path):
-    """Tests must never touch the real slideshow service."""
+    """Tests must never touch the real slideshow service, or the owner's deck.toml."""
     calls = []
+    (tmp_path / "fresh").mkdir()
+    monkeypatch.setattr(settings, "DECK", tmp_path / "fresh" / "deck.toml")
 
     def run(*command):
         calls.append(" ".join(command))
@@ -151,30 +156,40 @@ def system(monkeypatch, tmp_path):
 
 @pytest.fixture
 def bus(monkeypatch):
-    sent = types.SimpleNamespace(bytes=0, exits=0, blocks=[])
+    sent = types.SimpleNamespace(bytes=0, exits=[], data=bytearray())
     fake = types.ModuleType("waveshare_epd.epdconfig")
-    fake.RST_PIN, fake.DC_PIN, fake.CS_PIN, fake.BUSY_PIN = 17, 25, 8, 24
+    fake.RST_PIN, fake.DC_PIN, fake.CS_PIN, fake.BUSY_PIN, fake.PWR_PIN = 17, 25, 8, 24, 18
     reads = iter(lambda: None, 0)
-    state = {"busy": 0}
+    state = {"busy": 0, "data": 0}
 
     def digital_read(_pin):
         next(reads)
         state["busy"] ^= 1  # alternate, since panels disagree on what 1 means
         return state["busy"]
 
+    def digital_write(pin, value):
+        if pin == fake.DC_PIN:  # high for picture data, low for commands
+            state["data"] = value
+
     def write(data):
         sent.bytes += len(data)
-        if len(data) > 1000:
-            sent.blocks.append(bytes(data))
+        if state["data"]:
+            sent.data += bytes(value & 0xFF for value in data)  # as the real bus cuts them
 
-    fake.digital_read = digital_read
-    fake.digital_write = lambda *_: None
+    fake.digital_read, fake.digital_write = digital_read, digital_write
     fake.delay_ms = lambda *_: None
     fake.spi_writebyte = fake.spi_writebyte2 = write
+    fake.SPI = types.SimpleNamespace(writebytes=write, writebytes2=write)
     fake.module_init = lambda *_, **__: 0
-    fake.module_exit = lambda *_, **__: setattr(sent, "exits", sent.exits + 1)
+    fake.module_exit = lambda cleanup=False: sent.exits.append(cleanup)
     for name in [m for m in sys.modules if m.startswith("waveshare_epd")]:
         monkeypatch.delitem(sys.modules, name)
+    # A few drivers import these without using them. A Pi has them; this computer may not.
+    for name in ("RPi", "RPi.GPIO", "distutils", "distutils.command",
+                 "distutils.command.build_scripts"):
+        if name not in sys.modules:
+            monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(
+                GPIO=None, command=None, build_scripts=None))
     monkeypatch.syspath_prepend(str(display.VENDOR))
     if (display.VENDOR / "waveshare_epd").exists():
         importlib.import_module("waveshare_epd").epdconfig = fake
@@ -185,10 +200,19 @@ def bus(monkeypatch):
 
 
 def _driver(panel):
-    try:
-        return display.load_driver(panel)
-    except display.DisplayError as error:
-        pytest.skip(str(error))
+    if not display.has_driver(panel):
+        pytest.skip(f"fetch it with: tools/fetch_driver.py {panel.name}")
+    return display.load_driver(panel)
+
+
+def _flat(panel, ink):
+    return to_frame(Image.new("RGB", (panel.width, panel.height), ink.seen), panel,
+                    "none").for_driver()
+
+
+def _filling(data, panel):
+    """The byte values that fill a good part of the screen."""
+    return {value for value in set(data) if data.count(value) >= panel.width * panel.height // 32}
 
 
 @pytest.mark.parametrize("panel", ALL, ids=lambda p: p.name)
@@ -198,7 +222,35 @@ def test_real_driver_accepts_the_frame(panel, bus):
     display.send(driver, panel, render(sample_card(), LINES, panel).for_driver())
     bits = {2: 1, 3: 2, 4: 2}.get(len(panel.inks), 4)
     assert bus.bytes >= panel.width * panel.height * bits // 8
-    assert bus.exits == 1  # sleep() powered the panel down
+    assert bus.exits and bus.exits[-1] is True  # powered down, and the pins let go
+    assert not [name for name in sys.modules if name.startswith("waveshare_epd.epd")]
+
+
+@pytest.mark.parametrize("panel", ALL, ids=lambda p: p.name)
+def test_every_ink_reaches_the_driver_as_something_different(panel, bus):
+    driver = _driver(panel)
+    sent = []
+    for ink in panel.inks:
+        del bus.data[:]
+        display.PROTOCOLS[panel.protocol](driver.EPD(), _flat(panel, ink))
+        sent.append(bytes(bus.data))
+    assert len(set(sent)) == len(panel.inks)
+
+
+@pytest.mark.parametrize("panel", [p for p in ALL if not p.protocol.startswith("gray4")],
+                         ids=lambda p: p.name)
+def test_white_is_what_the_driver_itself_calls_white(panel, bus):
+    # Drivers disagree on whether a 1 or a 0 means ink, and some turn a layer over
+    # themselves. Each one's own Clear() shows what a white screen looks like to it.
+    driver = _driver(panel)
+    epd = driver.EPD()
+    display.PROTOCOLS[panel.protocol](epd, _flat(panel, WHITE))
+    ours = _filling(bus.data, panel)
+    del bus.data[:]
+    epd.Clear()
+    theirs = _filling(bus.data, panel)
+    # A black and white driver may also wipe a second memory that display() leaves alone.
+    assert ours and (ours <= theirs if len(panel.inks) == 2 else ours == theirs)
 
 
 def test_3in7_gray_codes_reach_the_driver_as_four_levels(bus):
@@ -235,7 +287,7 @@ def test_panel_is_powered_off_after_an_error(bus):
     driver = _driver(panel)
     with pytest.raises(AttributeError):
         display.send(driver, panel, None)
-    assert bus.exits == 1
+    assert bus.exits == [True]
 
 
 def test_stuck_panel_times_out(monkeypatch):
@@ -248,8 +300,8 @@ def test_stuck_panel_times_out(monkeypatch):
                 pass
 
     driver = types.SimpleNamespace(EPD=Stuck, epdconfig=types.SimpleNamespace(
-        module_exit=lambda: exits.append(1)))
-    with pytest.raises(display.DisplayError, match="busy"):
+        module_exit=lambda cleanup: exits.append(1)))
+    with pytest.raises(display.DisplayError, match="did not finish"):
         display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
     assert exits == [1]
 
@@ -304,6 +356,51 @@ def test_failed_refresh_counts_and_clock_jumps_wait_at_most_once(clock, monkeypa
     assert display.cooldown_left(PANELS["epd7in3e"]) == 0
 
 
+def test_the_driver_takes_the_pins_only_during_our_turn(clock, monkeypatch):
+    # Importing a driver takes hold of the panel's pins, which another command may be using.
+    def load(_panel):
+        with open(net.CACHE / "panel.lock") as other, pytest.raises(BlockingIOError):
+            display.fcntl.flock(other, display.fcntl.LOCK_EX | display.fcntl.LOCK_NB)
+        loaded.append(1)
+
+    loaded = []
+    monkeypatch.setattr(display, "has_driver", lambda _panel: True)
+    monkeypatch.setattr(display, "load_driver", load)
+    display.show(render(sample_card(), [], PANELS["epd3in7"]))
+    assert loaded == [1] and clock.drawn == 1
+
+
+def test_big_panels_get_longer_to_finish(monkeypatch):
+    limits = []
+
+    @display.contextmanager
+    def limit(seconds):
+        limits.append(seconds)
+        yield
+
+    monkeypatch.setattr(display, "_time_limit", limit)
+    monkeypatch.setitem(display.PROTOCOLS, "gray4_3in7", lambda *_: None)
+    monkeypatch.setitem(display.PROTOCOLS, "gray4", lambda *_: None)
+    driver = types.SimpleNamespace(EPD=lambda: types.SimpleNamespace(sleep=lambda: None),
+                                   epdconfig=types.SimpleNamespace(module_exit=lambda cleanup: 0))
+    for name in ("epd3in7", "epd13in3k"):
+        display.send(driver, PANELS[name], None)
+    assert limits == [display.TIMEOUT_SECONDS, display.TIMEOUT_SECONDS * 6]
+
+
+def test_fetch_tool_knows_where_every_driver_is():
+    spec = importlib.util.spec_from_file_location(
+        "fetch_driver", display.VENDOR.parent / "tools" / "fetch_driver.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    modules = {panel.module for panel in ALL}
+    assert set(tool.ELSEWHERE) <= modules
+    assert PANELS["epd2in13c"].module == "epd2in13bc" in modules
+    assert tool.address("epd3in7").endswith("/python/lib/waveshare_epd/epd3in7.py")
+    assert "/E-paper_Separate_Program/4inch_e-Paper_E/" in tool.address("epd4in0e")
+    assert tool.COMMIT in tool.address("epd4in0e")
+
+
 def test_two_commands_take_turns(clock):
     with display._turn(PANELS["epd3in7"]):
         with open(net.CACHE / "panel.lock") as other, pytest.raises(BlockingIOError):
@@ -318,16 +415,21 @@ LIST = (b'[{"id":"a-1","name":"One","image":"x"},{"id":"a-2","name":"Two"},'
         b'{"id":"a-3","name":"Three","image":"x"}]')
 
 
-def _op(name, file, set_id="OP-01", kind="Character"):
-    return {"card_name": name, "card_set_id": "OP01-001", "set_id": set_id, "set_name": "Test",
-            "rarity": "SR", "card_type": kind, "card_image": file and f"https://img/{file}"}
+def _op(product, name, number="OP01-001", kind="Character", pictures=1):
+    facts = {"Rarity": "SR", "Number": number, "CardType": kind}
+    return {"productId": product, "name": name, "imageCount": pictures,
+            "imageUrl": f"https://img/{product}_200w.jpg",
+            "extendedData": [{"name": key, "value": value} for key, value in facts.items() if value]}
 
 
-ONE_PIECE = {
-    "allSetCards": [_op("Red Hat", "OP01-001.jpg"), _op("Blue Hat", "OP01-002.jpg"),
-                    _op("No Picture", None), _op("Red Hat", "OP01-001.jpg", "PRB-01")],
-    "allSTCards": [_op("Boat", "ST01-001.jpg", "ST-01")],
-    "allPromos": [_op("Red Hat (Promo)", "OP01-001 promo.jpg", "OP01")],
+ONE_PIECE = {  # as TCGCSV sends it: the sets, then the products of each by its number
+    "groups": [{"groupId": 1, "name": "OP01: Test", "abbreviation": "OP01"},
+               {"groupId": 2, "name": "ST-01: Test", "abbreviation": "ST-01"},
+               {"groupId": 3, "name": "Test", "abbreviation": "OP-PR"}],
+    "1": [_op(11, "Red Hat"), _op(12, "Blue Hat", "OP01-002"), _op(13, "No Picture", pictures=0),
+          _op(14, "Booster Box", number=None, kind=None)],
+    "2": [_op(21, "Boat", "ST01-001")],
+    "3": [_op(31, "Red Hat (Promo)")],
 }
 
 
@@ -380,8 +482,9 @@ def web(monkeypatch, tmp_path):
             return json.dumps(yugioh_answer(url)).encode()
         if "scryfall" in url:
             return json.dumps(magic_answer(url)).encode()
-        if "optcgapi" in url:
-            return json.dumps(ONE_PIECE[url.rstrip("/").rsplit("/", 1)[1]]).encode()
+        if "tcgcsv" in url:
+            key = "groups" if url.endswith("/groups") else url.rsplit("/", 2)[1]
+            return json.dumps({"results": ONE_PIECE[key]}).encode()
         if "category=" in url or "trainerType=" in url:
             kind = url.rpartition("%3A")[2]
             return b'[{"id":"a-1","image":"x"}]' if kind == "Pokemon" else (
@@ -396,6 +499,8 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(net, "offline", False)
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
+    # Its pause between sets must not be mistaken for a wait of the slideshow.
+    monkeypatch.setattr(onepiece, "time", types.SimpleNamespace(sleep=lambda _seconds: None))
     return calls
 
 
@@ -405,6 +510,38 @@ def test_show_saves_a_preview_and_second_time_uses_the_cache(web, tmp_path):
         assert cli.main(["show", "test1-1", "--panel", "epd3in7", "--out", str(out)]) == 0
     assert Image.open(out).size == (280, 480)
     assert web == [f"{pokemon.API}/cards/test1-1", "https://img/test1/1/high.png"]
+
+
+def test_only_secure_addresses_are_downloaded(monkeypatch):
+    monkeypatch.setattr(net, "offline", False)
+    for address in ("file:///etc/passwd", "http://img/1.png", "ftp://img/1.png"):
+        with pytest.raises(net.CatalogError, match="secure"):
+            REAL_DOWNLOAD(address)
+
+
+def test_a_list_that_cannot_be_renewed_is_asked_for_once_an_hour(web, tmp_path):
+    tries = []
+
+    def fetch():
+        tries.append(1)
+        if len(tries) > 1:
+            raise net.CatalogError("busy")
+        return ["a"]
+
+    assert net.cached("lists/x", fetch) == ["a"]
+    os.utime(tmp_path / "lists" / "x.json", (0, 0))  # now it is too old
+    assert [net.cached("lists/x", fetch) for _ in range(3)] == [["a"]] * 3
+    assert len(tries) == 2
+    old = time.time() - net.LIST_DAYS * 86400
+    os.utime(tmp_path / "lists" / "x.json", (old, old))  # the hour has passed
+    net.cached("lists/x", fetch)
+    assert len(tries) == 3
+
+
+def test_a_service_that_changes_its_answers_is_an_error_not_a_crash(web, monkeypatch, capsys):
+    monkeypatch.setattr(net, "download", lambda url: b'[{"card_image": "https://img/1.jpg"}]')
+    assert cli.main(["search", "--game", "onepiece", "luffy"]) == 1
+    assert "does not understand" in capsys.readouterr().err
 
 
 def test_damaged_image_is_removed(web, tmp_path):
@@ -426,28 +563,67 @@ def test_bad_card_ids_are_refused(web, bad):
 
 def test_one_piece_cards_get_unique_ids_from_one_set_of_downloads(web):
     game = GAMES["onepiece"]
-    assert game.all_ids(game.kinds) == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"]
+    # No box of packs, and no card without a picture.
+    assert game.all_ids(game.kinds) == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_31"]
     assert game.search("red") == [
-        ("OP01-001", "Red Hat", "Test"), ("OP01-001_promo", "Red Hat (Promo)", "Test")]
-    assert game.set_ids("prb-01", game.kinds) == ["OP01-001"]  # a reprint belongs to both sets
-    assert {item.id: item.count for item in game.sets()} == {
-        "OP-01": 2, "PRB-01": 1, "ST-01": 1, "PROMO": 1}
+        ("OP01-001", "Red Hat", "Test"), ("OP01-001_31", "Red Hat (Promo)", "Test")]
+    assert {item.id: item.count for item in game.sets()} == {"OP01": 2, "ST-01": 1, "OP-PR": 1}
+    for typed in ("OP01", "op-01", "OP-01"):  # the last is how the service before spelled it
+        assert game.set_ids(typed, game.kinds) == ["OP01-001", "OP01-002"]
+    assert game.set_ids("PROMO", game.kinds) == game.set_ids("op-pr", game.kinds) == ["OP01-001_31"]
     card = catalog.get_card("onepiece:op01-001")
     assert card.lines() == ["Red Hat", "Test · OP01-001", "Super Rare"]
-    assert len(web) == 3
+    assert len(web) == 4  # the sets, then each set once
+    assert card.image_url == "https://img/11_in_1000x1000.jpg"  # the big picture, not the small
     assert catalog.get_image(card).size == (600, 825)
+    assert len(web) == 5
 
 
-def test_one_piece_works_without_the_promo_list(web, monkeypatch):
-    good = net.download
+def test_the_plainest_one_piece_printing_has_the_plain_id(web, monkeypatch):
+    # TCGplayer lists a card once for every printing, in no helpful order.
+    monkeypatch.setitem(ONE_PIECE, "1", [
+        _op(5, "Red Hat (003) (Parallel)", "OP01-003"), _op(7, "Red Hat (003)", "OP01-003"),
+        _op(9, "Red Hat - OP01-003 [Winner]", "OP01-003"), _op(8, "Red Hat (003)", "OP01-003")])
+    game = GAMES["onepiece"]
+    assert game.set_ids("OP01", game.kinds) == ["OP01-003", "OP01-003_5", "OP01-003_8",
+                                                "OP01-003_9"]
+    assert game.card("op01-003").name == "Red Hat (003)"
+    assert game.card("OP01-003_5").name == "Red Hat (003) (Parallel)"
+    # An ending that is not known, such as one from the service before, shows the plain card.
+    assert game.card("OP01-003_p1").ref == "onepiece:OP01-003"
+    with pytest.raises(net.CatalogError, match="no One Piece card"):
+        game.card("OP09-999_p1")
+
+
+def test_one_piece_leaves_out_a_set_that_cannot_be_read_but_not_many(web, monkeypatch, capsys):
+    good, gone = net.download, ["/3/"]
 
     def download(url):
-        if "Promo" in url:
-            raise net.CatalogError("gone")
+        if any(part in url for part in gone):
+            raise net.CatalogError("refused", 403)
         return good(url)
 
     monkeypatch.setattr(net, "download", download)
     assert GAMES["onepiece"].all_ids(("character",)) == ["OP01-001", "OP01-002", "ST01-001"]
+    assert "left out for now: Test" in capsys.readouterr().err
+    # Being refused set after set is not saved as if it were the whole list.
+    (net.CACHE / "onepiece/lists/cards.json").unlink()
+    monkeypatch.setattr(onepiece, "MISSING", 1)
+    gone.append("/2/")
+    with pytest.raises(net.CatalogError, match="2 One Piece sets could not be read"):
+        GAMES["onepiece"].all_ids(("character",))
+
+
+def test_one_piece_pictures_from_the_service_before_are_fetched_again(web):
+    old = net.CACHE / "onepiece/lists/index.json"  # its list, and a picture that says SAMPLE
+    picture = net.CACHE / "onepiece/images/OP01-001.jpg"
+    net.save(old, b"[]")
+    net.save(picture, b"old")
+    other = net.CACHE / "pokemon/images/a-1.png"
+    net.save(other, b"kept")
+    card = catalog.get_card("onepiece:OP01-001")
+    assert not old.exists() and not picture.exists() and other.exists()
+    assert catalog.get_image(card).size == (600, 825)
 
 
 def test_entries_for_every_game_expand_without_repeats(web):
@@ -460,7 +636,7 @@ def test_entries_for_every_game_expand_without_repeats(web):
 
 
 def test_kinds_limit_sets_and_games_but_not_single_cards(web, monkeypatch):
-    monkeypatch.setitem(ONE_PIECE, "allSTCards", [_op("Boat", "ST01-001.jpg", "ST-01", "Stage")])
+    monkeypatch.setitem(ONE_PIECE, "2", [_op(21, "Boat", "ST01-001", "Stage")])
     kinds = {name: game.default_kinds for name, game in GAMES.items()}
     assert deck.expand(["set:a", "a-3"], kinds) == ["pokemon:a-1", "pokemon:a-3"]
     assert deck.expand(["pokemon:all"], kinds) == ["pokemon:a-1"]
@@ -569,7 +745,7 @@ def test_search_covers_every_game_even_if_one_is_down(web, monkeypatch, capsys):
 
 def test_add_keeps_the_rest_of_the_deck_file(web, tmp_path):
     path = tmp_path / "deck.toml"
-    path.write_text(settings.DECK.read_text())
+    path.write_text(settings.EXAMPLE.read_text())
     before = path.read_text()
     assert deck.add(path, "test1-1") == "Sample, Test"
     assert deck.add(path, "pokemon:test1-1") is None
@@ -595,7 +771,7 @@ def test_only_chosen_games_are_shown():
 
 def test_games_command_saves_the_choice(web, monkeypatch, tmp_path, capsys):
     path = tmp_path / "deck.toml"
-    before = settings.DECK.read_text()
+    before = settings.EXAMPLE.read_text()
     path.write_text(before)
     monkeypatch.setattr(settings, "DECK", path)
     assert cli.main(["games", "onepiece"]) == 0
@@ -708,6 +884,23 @@ def test_slideshow_uses_saved_cards_when_the_connection_drops(deck_file, monkeyp
     assert waits == [600] * 6
 
 
+def test_slideshow_slows_down_when_card_after_card_fails(deck_file, monkeypatch):
+    def refuse(_ref):
+        raise net.CatalogError("HTTP 429", 429)
+
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 8:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.catalog, "get_card", refuse)
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    assert cli.main(["slideshow"]) == 130
+    assert waits == [10, 20, 40, 80, 160, 320, 600, 600]  # never slower than the slideshow
+
+
 def test_shuffle_keeps_the_place_in_the_normal_order(web):
     cards = ["a", "b", "c"]
     assert cli._next_card(cards) == "a"
@@ -717,7 +910,7 @@ def test_shuffle_keeps_the_place_in_the_normal_order(web):
 
 def test_shuffle_command_changes_only_that_line(web, monkeypatch, tmp_path):
     path = tmp_path / "deck.toml"
-    before = settings.DECK.read_text().replace("shuffle = true", "shuffle = false")
+    before = settings.EXAMPLE.read_text().replace("shuffle = true", "shuffle = false")
     path.write_text(before)
     monkeypatch.setattr(settings, "DECK", path)
     assert cli.main(["shuffle", "on"]) == 0
@@ -770,6 +963,41 @@ def test_wrong_settings_change_nothing(deck_file, words, capsys):
     assert deck_file.read_text() == DECK_TEXT
 
 
+def test_the_first_run_makes_deck_toml_from_the_example(capsys):
+    assert not settings.DECK.exists()
+    assert cli.main(["settings"]) == 0
+    assert settings.DECK.read_text() == settings.EXAMPLE.read_text()
+    assert settings.load()["minutes"] == settings.DEFAULTS["minutes"]
+
+
+@pytest.mark.parametrize("text, said", [
+    ('panel = "epd3in7', "mistake"), ("cards = []", "must name your panel"),
+    ('panel = "epd3in7_V9"', "did you mean epd3in7"), ('panel = "epd3in7"\nflip = "yes"', "flip"),
+    ('panel = "epd3in7"\nminutes = "5"', "minutes"), ('panel = "epd3in7"\ncards = "a"', "cards"),
+    ('panel = "epd3in7"\ngames = "pokemon"', "games"),
+    ('panel = "epd3in7"\nyugioh_kinds = "monster"', "yugioh_kinds")])
+def test_slips_in_a_hand_edited_file_are_explained(deck_file, capsys, text, said):
+    deck_file.write_text(text)
+    assert cli.main(["next"]) == 1
+    assert said in capsys.readouterr().err
+
+
+def test_panels_are_listed_found_and_checked(deck_file, monkeypatch, tmp_path, capsys):
+    assert cli.main(["panels"]) == 0
+    listed = capsys.readouterr().out
+    assert all(panel.name in listed for panel in ALL)
+    assert re.search(r"epd3in7 .*<- yours, seen working", listed)
+    assert cli.main(["panels", "yellow"]) == 0
+    assert capsys.readouterr().out.count("epd") == sum("yellow" in p.title for p in ALL) == 6
+    with pytest.raises(SystemExit):
+        cli.main(["show", "sample", "--panel", "epd7in5v2"])
+    assert "did you mean" in capsys.readouterr().err
+    monkeypatch.setattr(display, "VENDOR", tmp_path)  # no drivers here
+    assert cli.main(["settings", "panel", "epd2in13c"]) == 0
+    assert "tools/fetch_driver.py epd2in13c" in capsys.readouterr().out
+    assert settings.load()["panel"] == "epd2in13c"
+
+
 @pytest.mark.parametrize("words, gone", [(["2"], "onepiece:OP01-003"), (["nami"], "onepiece:OP01-016"),
                                          (["base1-4"], "base1-4"), (["op01-003"], "onepiece:OP01-003")])
 def test_remove_by_number_name_or_id(deck_file, words, gone):
@@ -806,7 +1034,7 @@ def test_choosing_from_a_list(web, monkeypatch, capsys):
     monkeypatch.setattr(pick, "PAGE", 1)
     answers = iter(["2", "", "", "2"])  # 2 is not on screen until Enter shows it
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    assert pick.one("red hat", ["onepiece"]) == "onepiece:OP01-001_promo"
+    assert pick.one("red hat", ["onepiece"]) == "onepiece:OP01-001_31"
     monkeypatch.setattr("builtins.input", lambda _prompt: "q")
     assert cli.main(["show", "red", "hat"]) == 130
 
@@ -839,7 +1067,7 @@ def test_defaults_are_every_card_shuffled_stretched_and_upside_down(deck_file, m
                         lambda ref, real=catalog.get_card: seen.append(ref) or real("onepiece:OP01-001"))
     assert cli.main(["slideshow"]) == 130
     everything = ["pokemon:a-1", *(f"onepiece:{card_id}" for card_id in (
-        "OP01-001", "OP01-002", "ST01-001", "OP01-001_promo"))]  # no trainers, no other games
+        "OP01-001", "OP01-002", "ST01-001", "OP01-001_31"))]  # no trainers, no other games
     games = [ref.partition(":")[0] for ref in seen]
     assert all(one != two for one, two in zip(games[:8], games[1:8]))  # the games take turns
     assert set(seen[:8]) == set(everything)  # one round shows every card
@@ -864,7 +1092,7 @@ def test_only_one_slideshow_runs(deck_file, capsys):
 
 def test_autostart_and_settings_control_the_service(deck_file, system):
     assert cli.main(["autostart", "on"]) == 0
-    assert "bin/eink_cards slideshow" in service.UNIT.read_text()
+    assert 'bin/eink_cards" slideshow' in service.UNIT.read_text()
     assert f"systemctl --user enable {service.NAME}" in system
     system.clear()
     assert cli.main(["flip", "off"]) == 0

@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import catalog, deck, pick, sample, service, settings, web
-from .display import DisplayError, show
+from .display import DisplayError, has_driver, show
 from .games import GAMES
 from .panels import CHOICES, PANELS, get_panel
 from .render import Frame, canvas_size, render, to_frame
@@ -200,7 +200,7 @@ def _slideshow(args, config: dict) -> None:
     if args.minutes < least:
         raise ValueError(f"--minutes must be at least {least:g} to protect the panel")
     cards = _cards(args, config)
-    ref = None
+    ref, failed = None, 0
     while True:
         # Shuffle again for every round.
         for ref in (_shuffled(cards, ref, _balanced(args, config))[1]
@@ -214,10 +214,13 @@ def _slideshow(args, config: dict) -> None:
                     time.sleep(30)
                     continue
             except CatalogError as error:
-                # One missing card should not end the show.
+                # One missing card should not end the show. When card after card
+                # fails, wait longer each time: the service may be asking us to stop.
                 print(f"Skipped {ref}: {error}", file=sys.stderr)
-                time.sleep(10)
+                time.sleep(min(args.minutes * 60, 10 * 2 ** min(failed, 10)))
+                failed += 1
                 continue
+            failed = 0
             time.sleep(args.minutes * 60)
 
 
@@ -325,13 +328,36 @@ def _change(name: str, words: list[str]) -> None:
         settings.change(name, words)
     value = {row[0]: row[1] for row in settings.table(settings.load())}[name]
     print(f"{name} is {value}" if words else f"{name} is {value} (can be: {settings.options(name)})")
+    if name == "panel" and words and not has_driver(get_panel(value)):
+        print(f"Now get its driver with: .venv/bin/python tools/fetch_driver.py {value}")
     if words and not _apply() and name in (*CHOICES, "flip", "caption"):
         print("Redraw the current card with: eink_cards again")
 
 
+def _panel_name(name: str) -> str:
+    try:
+        return get_panel(name).name
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _list_panels(words: list[str], config: dict) -> None:
+    wanted = " ".join(words).lower()
+    for panel in PANELS.values():
+        if wanted in f"{panel.name} {panel.title}".lower():
+            notes = ", ".join(note for note, true in (("yours", panel.name == config["panel"]),
+                                                      ("seen working", panel.proven)) if true)
+            size = f"{panel.width}x{panel.height}"
+            print(f"{panel.name:16} {size:8} {panel.title}" + (f"  <- {notes}" if notes else ""))
+    print("\nChoose yours with: eink_cards settings panel NAME   (the name and version are "
+          "printed on the back of the panel)\nPanels not marked 'seen working' are checked "
+          "against Waveshare's drivers, but not yet on the real thing.")
+
+
 def _parser(config: dict) -> argparse.ArgumentParser:
     look = argparse.ArgumentParser(add_help=False)
-    look.add_argument("--panel", default=config["panel"], choices=PANELS)
+    look.add_argument("--panel", default=config["panel"], type=_panel_name, metavar="PANEL",
+                      help="see them with: eink_cards panels")
     for key, values in CHOICES.items():
         look.add_argument(f"--{key}", choices=values, help="default: deck.toml, then the panel's")
     look.add_argument("--flip", action=argparse.BooleanOptionalAction, default=config["flip"])
@@ -364,7 +390,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     slides = commands.add_parser("slideshow", parents=[look, mix, use, game], help="keep changing cards")
     slides.add_argument("--minutes", type=float, default=config["minutes"])
     slides.add_argument("--cards", nargs="+", metavar="CARD",
-                        help="use these instead of your list, such as onepiece:set:OP-01")
+                        help="use these instead of your list, such as onepiece:set:OP01")
     ahead = commands.add_parser("download", parents=[mix, game],
                                 help="save cards now, to show without a connection")
     ahead.add_argument("count", nargs="?", type=int, default=100,
@@ -395,15 +421,16 @@ def _parser(config: dict) -> argparse.ArgumentParser:
         switch.add_argument("value", nargs="*", metavar="on|off", help="leave out to see it")
     auto = commands.add_parser("autostart", help="start the slideshow with the Pi: on or off")
     auto.add_argument("value", nargs="?", choices=("on", "off"), help="leave out to see it")
-    commands.add_parser("panels", help="list supported panels")
+    panels = commands.add_parser("panels", help="list supported panels")
+    panels.add_argument("text", nargs="*", help="only panels with this in their name or "
+                        "description, such as 7.5 or red")
     return parser
 
 
 def _run(args, config: dict) -> None:
     web.offline = getattr(args, "offline", False)
     if args.command == "panels":
-        for panel in PANELS.values():
-            print(f"{panel.name:12} {panel.width}x{panel.height}  {panel.title}")
+        _list_panels(args.text, config)
     elif args.command == "games":
         if args.value:
             settings.change("games", args.value)
@@ -495,7 +522,8 @@ def main(argv: list[str] | None = None) -> int:
             _run(args, config)
         else:
             parser.print_help()
-    except (CatalogError, DisplayError, ServiceError, ValueError) as error:
+    except (CatalogError, DisplayError, ServiceError, ValueError, OSError) as error:
+        # OSError covers a full card, a file that may not be written, and the like.
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

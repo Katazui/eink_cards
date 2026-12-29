@@ -2,8 +2,14 @@
 name = "eink-cards"
 version = "0.1.0"
 description = "Show trading cards on an e-ink display"
+readme = "README.md"
+license = "PolyForm-Noncommercial-1.0.0"
+authors = [{ name = "Katazui" }]
 requires-python = ">=3.11"
 dependencies = ["pillow>=11"]
+
+[project.urls]
+Homepage = "https://github.com/Katazui/eink_cards"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

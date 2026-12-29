@@ -1,3 +1,6 @@
+# Your own cards and settings, made from deck.example.toml the first time
+deck.toml
+
 # Card images, card lists and saved state (copyrighted art; downloaded when needed)
 cache/
 # Waveshare's drivers, downloaded by tools/fetch_driver.py

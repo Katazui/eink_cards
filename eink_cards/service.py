@@ -7,14 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "eink_cards.service"
 UNIT = Path.home() / ".config" / "systemd" / "user" / NAME
+HERE = str(ROOT).replace("%", "%%")  # systemd reads % as the start of a code
 TEXT = f"""[Unit]
 Description=Trading card slideshow on the e-ink panel
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory={ROOT}
+WorkingDirectory={HERE}
 Environment=PYTHONUNBUFFERED=1
-ExecStart={ROOT}/bin/eink_cards slideshow
+ExecStart="{HERE}/bin/eink_cards" slideshow
 SuccessExitStatus=130
 Restart=on-failure
 RestartSec=60
