@@ -1,26 +1,27 @@
-"""One Piece, from TCGCSV (https://tcgcsv.com). Free, no account.
+"""One Piece, from DotGG (https://onepiece.gg). Free, no account.
 
-TCGCSV is one person's daily copy of TCGplayer's catalogue, and the pictures are
-TCGplayer's. Bandai's own pictures, which other free services pass on, have
-SAMPLE printed across the card. TCGCSV asks programs to keep their own copy and
-not to hurry, so this downloads the lists once a week, one set at a time with a
-pause between them, and answers everything from them.
+Bandai's own pictures have SAMPLE printed across the card, and the other free
+services, and TCGplayer too, pass them on as they are. DotGG's English pictures
+have had the word taken out. Its list is not a documented service, so go easy on
+it: this asks for the whole list in one request, once a week, and answers
+everything from that.
 """
 
+import html
 import re
-import sys
-import time
+import urllib.parse
+from collections import Counter
 
 from .. import web
 from .base import Card, CardSet, Game
 
-LISTS = "https://tcgcsv.com/tcgplayer/68"  # 68 is One Piece
-PAUSE = 0.1  # seconds between sets, as TCGCSV asks
-MISSING = 3  # more unreadable sets than this means the service is refusing us
-OLD_SETS = {"PROMO": "OPPR"}  # set ids from the service used before
-OLD_LISTS = ("index.json", "cards.json")  # that service's lists, in two versions of this
+LIST = "https://api.dotgg.gg/cgfw/getcards?game=onepiece&mode=indexed"
+IMAGES = "https://static.dotgg.gg/onepiece/card"
+OLD_SETS = {"PROMO": "P", "OPPR": "P"}  # how the services used before named the promos
+OLD_LISTS = ("index.json", "cards.json", "tcgcsv.json")  # those services' lists
 RARITIES = {"L": "Leader", "C": "Common", "UC": "Uncommon", "R": "Rare", "SR": "Super Rare",
-            "SEC": "Secret Rare", "TR": "Treasure Rare", "PR": "Promo", "P": "Promo"}
+            "SEC": "Secret Rare", "TR": "Treasure Rare", "PR": "Promo", "P": "Promo",
+            "SP CARD": "Special"}
 
 
 def _key(set_id: str) -> str:
@@ -29,74 +30,46 @@ def _key(set_id: str) -> str:
     return OLD_SETS.get(key, key)
 
 
-def _extras(name: str) -> int:
-    """How many notes such as (Parallel) or [Winner] a name has. (001) is not one."""
-    return len(re.findall(r"\((?!\d+\))|\[| - ", name))
-
-
-def _rows(group: dict, products: list[dict]) -> list[dict]:
-    rows = []
-    for product in products:
-        facts = {fact["name"]: fact["value"] for fact in product.get("extendedData", [])}
-        # Booster boxes and DON!! cards have no number, and the newest cards no picture yet.
-        if not product.get("imageCount") or "Number" not in facts or "CardType" not in facts:
-            continue
-        rows.append({
-            "product": product["productId"],
-            "name": product["name"],
-            "number": re.sub(r"[\s/\\]+", "_", facts["Number"]),
-            "set_id": re.sub(r"\s+", "-", group["abbreviation"]) or str(group["groupId"]),
-            "set_name": group["name"].partition(": ")[2] or group["name"],  # without "OP01: "
-            "rarity": RARITIES.get(facts.get("Rarity"), facts.get("Rarity")),
-            # The list has the small picture; this is the largest one.
-            "image": re.sub(r"_200w(\.\w+)$", r"_in_1000x1000\1", product["imageUrl"]),
-            "kind": facts["CardType"].lower(),
-        })
-    return rows
-
-
-def _name(rows: list[dict]) -> list[dict]:
-    """Give every row its id.
-
-    A card is printed many times under one number: parallel art, promos, reprints.
-    The plainest printing gets the number as its id, and the others add TCGplayer's
-    own number for them, which never changes.
-    """
-    plain: dict[str, int] = {}
-    for row in sorted(rows, key=lambda row: (_extras(row["name"]), row["product"])):
-        plain.setdefault(row["number"].upper(), row["product"])
-    for row in rows:
-        product = row.pop("product")
-        is_plain = plain[row["number"].upper()] == product
-        row["id"] = row["number"] if is_plain else f"{row['number']}_{product}"
-    return rows
+def _set_name(text: str | None) -> str:
+    """Romance Dawn, from -Romance Dawn- [OP-01]."""
+    text = re.sub(r"\s*\[[^\]]*\]\s*$", "", html.unescape(text or "")).strip()
+    inside = re.search(r"-\s*(.+?)\s*-$", text)
+    return (inside.group(1) if inside else text) or "Promotion cards"
 
 
 def _fetch() -> list[dict]:
-    print("Getting the One Piece card lists, which takes a minute...", file=sys.stderr)
-    rows, missing = [], []
-    for group in web.download_json(f"{LISTS}/groups")["results"]:
-        time.sleep(PAUSE)
-        try:
-            products = web.download_json(f"{LISTS}/{group['groupId']}/products")["results"]
-        except web.Unreachable:
-            raise
-        except web.CatalogError:
-            missing.append(group["name"])  # a set can be announced before it has cards
+    answer = web.download_json(LIST)
+    rows = []
+    for values in answer["data"]:
+        card = dict(zip(answer["names"], values))
+        kind = (card["cardType"] or "").lower()
+        # The Japanese printings still say SAMPLE, faintly. DON!! cards are not a kind.
+        if card["language"] != "en" or kind not in OnePiece.kinds:
             continue
-        rows += _rows(group, products)
-    if len(missing) > MISSING:
-        raise web.CatalogError(f"{len(missing)} One Piece sets could not be read")
-    for name in missing:
-        print(f"One Piece set left out for now: {name}", file=sys.stderr)
-    # Pictures saved from the service used before say SAMPLE; let them be fetched again.
+        try:
+            name = web.safe_name(card["id"])
+        except web.CatalogError:
+            continue
+        rows.append({
+            "id": card["id"],  # OP01-001, and OP01-001_p1 for its other printings
+            "name": html.unescape(card["name"]),
+            "number": card["id_normal"],
+            "set_id": _key(card["set"] or "P"),
+            "set_name": _set_name(card["CardSets"]),
+            "rarity": RARITIES.get(card["rarity"], card["rarity"]),
+            "image": f"{IMAGES}/{urllib.parse.quote(name, safe='%')}.webp",
+            "kind": kind,
+        })
+    if not rows:
+        raise web.CatalogError("the One Piece list arrived without cards")
+    # Pictures saved from the services used before say SAMPLE; let them be fetched again.
     old = [web.CACHE / "onepiece" / "lists" / name for name in OLD_LISTS]
     if any(path.exists() for path in old):
         for image in (web.CACHE / "onepiece" / "images").glob("*"):
             image.unlink(missing_ok=True)
         for path in old:
             path.unlink(missing_ok=True)
-    return _name(rows)
+    return rows
 
 
 class OnePiece(Game):
@@ -106,11 +79,11 @@ class OnePiece(Game):
     default_kinds = ("leader", "character")
 
     def _index(self) -> list[dict]:
-        return web.cached("onepiece/lists/tcgcsv", _fetch)
+        return web.cached("onepiece/lists/dotgg", _fetch)
 
     def card(self, card_id: str) -> Card:
         # An id whose ending is not known (a printing no longer listed, or an id from
-        # the service used before, such as OP01-001_p1) shows the plain card.
+        # a service used before, such as OP01-001_454513) shows the plain card.
         for wanted in dict.fromkeys((card_id.lower(), card_id.partition("_")[0].lower())):
             for row in self._index():
                 if row["id"].lower() == wanted:
@@ -123,13 +96,15 @@ class OnePiece(Game):
                 if text.lower() in row["name"].lower()]
 
     def sets(self) -> list[CardSet]:
-        found: dict[str, list] = {}
+        found: dict[str, Counter] = {}
         for row in self._index():
-            found.setdefault(row["set_id"], [row["set_name"], 0])[1] += 1
-        return [CardSet(set_id, name, count) for set_id, (name, count) in found.items()]
+            found.setdefault(row["set_id"], Counter())[row["set_name"]] += 1
+        # A set also holds a few cards reprinted elsewhere; most carry its own name.
+        return [CardSet(set_id, "Promotion cards" if set_id == "P" else names.most_common(1)[0][0],
+                        sum(names.values())) for set_id, names in found.items()]
 
     def set_ids(self, set_id: str, kinds: tuple[str, ...]) -> list[str]:
-        rows = [row for row in self._index() if _key(row["set_id"]) == _key(set_id)]
+        rows = [row for row in self._index() if row["set_id"] == _key(set_id)]
         if not rows:
             raise web.CatalogError(f"there is no One Piece set with id {set_id!r}")
         return sorted(row["id"] for row in rows if row["kind"] in kinds)

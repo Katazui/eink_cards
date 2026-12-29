@@ -6,7 +6,7 @@ import json
 import signal
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from PIL import Image, ImageChops
@@ -17,6 +17,7 @@ from .render import Frame
 
 VENDOR = Path(__file__).resolve().parent.parent / "vendor"
 TIMEOUT_SECONDS = 120
+SLEEP_SECONDS = 15  # for going to sleep after a refresh that failed
 SPI = Path("/dev/spidev0.0")
 
 
@@ -187,12 +188,20 @@ def show(frame: Frame) -> None:
 def send(driver, panel: Panel, image: Image.Image) -> None:
     # Some drivers send one byte at a time, so a big panel on a slow Pi takes minutes.
     limit = TIMEOUT_SECONDS * max(1, panel.width * panel.height // 100_000)
+    epd = None
     try:
         with _time_limit(limit):
             epd = driver.EPD()
             PROTOCOLS[panel.protocol](epd, image)
             # Leaving a panel powered can damage it, so always finish with sleep.
             _either(epd, "sleep", "Sleep")()
+    except BaseException:  # also Ctrl+C: some HATs cannot cut the panel's power
+        if epd is not None:
+            # Whatever went wrong, still ask the panel to sleep. The first error is
+            # the one worth reporting, so a second one here is dropped.
+            with suppress(Exception), _time_limit(SLEEP_SECONDS):
+                _either(epd, "sleep", "Sleep")()
+        raise
     finally:
         # Cuts power and lets go of the pins, also after an error. Most drivers cut
         # power in sleep() already, and doing it twice is harmless; letting go is

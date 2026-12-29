@@ -23,6 +23,7 @@ from eink_cards.sample import LINES, sample_card
 
 ALL = list(PANELS.values())
 REAL_DOWNLOAD = net.download
+REAL_SEND = display.send
 METHODS = CHOICES["dither"]
 
 
@@ -287,7 +288,8 @@ def test_panel_is_powered_off_after_an_error(bus):
     driver = _driver(panel)
     with pytest.raises(AttributeError):
         display.send(driver, panel, None)
-    assert bus.exits == [True]
+    # The driver's own sleep cuts the power, and then the pins are let go.
+    assert bus.exits == [False, True]
 
 
 def test_stuck_panel_times_out(monkeypatch):
@@ -304,6 +306,91 @@ def test_stuck_panel_times_out(monkeypatch):
     with pytest.raises(display.DisplayError, match="did not finish"):
         display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
     assert exits == [1]
+
+
+def _pretend_driver(fail_in=None, error=None, sleep_errors=()):
+    """A driver that fails where asked, and notes what was called."""
+    calls = []
+
+    class Pretend:
+        def step(self, name):
+            calls.append(name)
+            if name == fail_in:
+                if error is None:  # the panel never answers
+                    while True:
+                        pass
+                raise error
+
+        def init(self, _mode):
+            self.step("init")
+
+        def getbuffer_4Gray(self, image):
+            return image
+
+        def display_4Gray(self, _buffer):
+            self.step("display")
+
+        def sleep(self):
+            calls.append("sleep")
+            if calls.count("sleep") <= len(sleep_errors):  # one for each time it is asked
+                raise sleep_errors[calls.count("sleep") - 1]
+
+    config = types.SimpleNamespace(module_exit=lambda cleanup: calls.append(f"exit {cleanup}"))
+    return types.SimpleNamespace(EPD=Pretend, epdconfig=config), calls
+
+
+def test_a_good_refresh_sleeps_once_and_lets_go():
+    driver, calls = _pretend_driver()
+    display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert calls == ["init", "display", "sleep", "exit True"]
+
+
+@pytest.mark.parametrize("error, raised", [
+    (None, display.DisplayError),  # hangs until the time limit
+    (OSError("bus"), OSError),  # the driver fails
+    (KeyboardInterrupt(), KeyboardInterrupt),  # Ctrl+C, or being stopped by the system
+])
+def test_a_failed_refresh_still_sleeps_and_reports_the_first_error(monkeypatch, error, raised):
+    monkeypatch.setattr(display, "TIMEOUT_SECONDS", 1)
+    driver, calls = _pretend_driver("display", error)
+    with pytest.raises(raised):
+        display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert calls == ["init", "display", "sleep", "exit True"]
+
+
+def test_sleep_failing_after_an_error_does_not_hide_it_or_keep_the_pins():
+    driver, calls = _pretend_driver("init", OSError("first"), sleep_errors=[RuntimeError("second")])
+    with pytest.raises(OSError, match="first"):
+        display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert calls == ["init", "sleep", "exit True"]
+
+
+def test_sleep_itself_failing_is_tried_once_more_and_reported():
+    driver, calls = _pretend_driver(sleep_errors=[OSError("no sleep")])
+    with pytest.raises(OSError, match="no sleep"):
+        display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert calls == ["init", "display", "sleep", "sleep", "exit True"]
+
+
+def test_a_panel_that_hangs_while_going_to_sleep_is_given_up_on(monkeypatch):
+    monkeypatch.setattr(display, "SLEEP_SECONDS", 1)
+    driver, calls = _pretend_driver("init", OSError("first"))
+    driver.EPD.sleep = lambda self: calls.append("sleep") or self.step(None)  # never returns
+    with pytest.raises(OSError, match="first"):
+        display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert calls == ["init", "sleep", None, "exit True"]
+
+
+def test_a_driver_that_cannot_start_still_lets_go():
+    def no_panel():
+        raise OSError("no SPI")
+
+    exits = []
+    driver = types.SimpleNamespace(EPD=no_panel, epdconfig=types.SimpleNamespace(
+        module_exit=lambda cleanup: exits.append(cleanup)))
+    with pytest.raises(OSError, match="no SPI"):
+        display.send(driver, PANELS["epd3in7"], Image.new("RGB", (280, 480)))
+    assert exits == [True]
 
 
 # --- Cooldown ---------------------------------------------------------------
@@ -415,21 +502,17 @@ LIST = (b'[{"id":"a-1","name":"One","image":"x"},{"id":"a-2","name":"Two"},'
         b'{"id":"a-3","name":"Three","image":"x"}]')
 
 
-def _op(product, name, number="OP01-001", kind="Character", pictures=1):
-    facts = {"Rarity": "SR", "Number": number, "CardType": kind}
-    return {"productId": product, "name": name, "imageCount": pictures,
-            "imageUrl": f"https://img/{product}_200w.jpg",
-            "extendedData": [{"name": key, "value": value} for key, value in facts.items() if value]}
+def _op(card_id, name, kind="CHARACTER", language="en", set_id="OP01", pack="-Test- [OP-01]"):
+    return [card_id, card_id.partition("_")[0], "SR", kind, name, pack, set_id, language]
 
 
-ONE_PIECE = {  # as TCGCSV sends it: the sets, then the products of each by its number
-    "groups": [{"groupId": 1, "name": "OP01: Test", "abbreviation": "OP01"},
-               {"groupId": 2, "name": "ST-01: Test", "abbreviation": "ST-01"},
-               {"groupId": 3, "name": "Test", "abbreviation": "OP-PR"}],
-    "1": [_op(11, "Red Hat"), _op(12, "Blue Hat", "OP01-002"), _op(13, "No Picture", pictures=0),
-          _op(14, "Booster Box", number=None, kind=None)],
-    "2": [_op(21, "Boat", "ST01-001")],
-    "3": [_op(31, "Red Hat (Promo)")],
+ONE_PIECE = {  # as DotGG sends it: the names of the columns once, then a row for each card
+    "names": ["id", "id_normal", "rarity", "cardType", "name", "CardSets", "set", "language"],
+    "data": [_op("OP01-001", "Red Hat"), _op("OP01-002", "Blue Hat"),
+             _op("OP01-002_p1", "Blue Hat", language="jp"),  # still says SAMPLE
+             _op("OP01-900", "DON!!", kind="DON"),
+             _op("ST01-001", "Boat", set_id="ST01", pack="-Bow &amp; Stern- [ST-01]"),
+             _op("OP01-001_p1", "Red Hat (Promo)", set_id="P", pack="Promo Pack")],
 }
 
 
@@ -482,9 +565,10 @@ def web(monkeypatch, tmp_path):
             return json.dumps(yugioh_answer(url)).encode()
         if "scryfall" in url:
             return json.dumps(magic_answer(url)).encode()
-        if "tcgcsv" in url:
-            key = "groups" if url.endswith("/groups") else url.rsplit("/", 2)[1]
-            return json.dumps({"results": ONE_PIECE[key]}).encode()
+        if "static.dotgg" in url:
+            return png.getvalue()
+        if "api.dotgg" in url:
+            return json.dumps(ONE_PIECE).encode()
         if "category=" in url or "trainerType=" in url:
             kind = url.rpartition("%3A")[2]
             return b'[{"id":"a-1","image":"x"}]' if kind == "Pokemon" else (
@@ -499,8 +583,6 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(net, "offline", False)
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
-    # Its pause between sets must not be mistaken for a wait of the slideshow.
-    monkeypatch.setattr(onepiece, "time", types.SimpleNamespace(sleep=lambda _seconds: None))
     return calls
 
 
@@ -561,60 +643,43 @@ def test_bad_card_ids_are_refused(web, bad):
     assert web == []
 
 
-def test_one_piece_cards_get_unique_ids_from_one_set_of_downloads(web):
+def test_one_piece_comes_from_one_download_without_sample_pictures(web):
     game = GAMES["onepiece"]
-    # No box of packs, and no card without a picture.
-    assert game.all_ids(game.kinds) == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_31"]
+    # No Japanese printing, whose picture says SAMPLE, and no DON!! card.
+    assert game.all_ids(game.kinds) == ["OP01-001", "OP01-002", "ST01-001", "OP01-001_p1"]
     assert game.search("red") == [
-        ("OP01-001", "Red Hat", "Test"), ("OP01-001_31", "Red Hat (Promo)", "Test")]
-    assert {item.id: item.count for item in game.sets()} == {"OP01": 2, "ST-01": 1, "OP-PR": 1}
-    for typed in ("OP01", "op-01", "OP-01"):  # the last is how the service before spelled it
+        ("OP01-001", "Red Hat", "Test"), ("OP01-001_p1", "Red Hat (Promo)", "Promo Pack")]
+    assert {item.id: (item.name, item.count) for item in game.sets()} == {
+        "OP01": ("Test", 2), "ST01": ("Bow & Stern", 1), "P": ("Promotion cards", 1)}
+    for typed in ("OP01", "op-01", "OP-01"):  # the last is how the first service spelled it
         assert game.set_ids(typed, game.kinds) == ["OP01-001", "OP01-002"]
-    assert game.set_ids("PROMO", game.kinds) == game.set_ids("op-pr", game.kinds) == ["OP01-001_31"]
+    for typed in ("PROMO", "op-pr", "p"):  # the first two are from the services before
+        assert game.set_ids(typed, game.kinds) == ["OP01-001_p1"]
     card = catalog.get_card("onepiece:op01-001")
     assert card.lines() == ["Red Hat", "Test · OP01-001", "Super Rare"]
-    assert len(web) == 4  # the sets, then each set once
-    assert card.image_url == "https://img/11_in_1000x1000.jpg"  # the big picture, not the small
+    assert len(web) == 1  # the whole list at once
+    assert card.image_url == "https://static.dotgg.gg/onepiece/card/OP01-001.webp"
     assert catalog.get_image(card).size == (600, 825)
-    assert len(web) == 5
+    assert len(web) == 2
 
 
-def test_the_plainest_one_piece_printing_has_the_plain_id(web, monkeypatch):
-    # TCGplayer lists a card once for every printing, in no helpful order.
-    monkeypatch.setitem(ONE_PIECE, "1", [
-        _op(5, "Red Hat (003) (Parallel)", "OP01-003"), _op(7, "Red Hat (003)", "OP01-003"),
-        _op(9, "Red Hat - OP01-003 [Winner]", "OP01-003"), _op(8, "Red Hat (003)", "OP01-003")])
+def test_one_piece_ids_from_the_services_before_still_work(web):
     game = GAMES["onepiece"]
-    assert game.set_ids("OP01", game.kinds) == ["OP01-003", "OP01-003_5", "OP01-003_8",
-                                                "OP01-003_9"]
-    assert game.card("op01-003").name == "Red Hat (003)"
-    assert game.card("OP01-003_5").name == "Red Hat (003) (Parallel)"
-    # An ending that is not known, such as one from the service before, shows the plain card.
-    assert game.card("OP01-003_p1").ref == "onepiece:OP01-003"
+    assert game.card("OP01-001_P1").name == "Red Hat (Promo)"
+    # An ending that is not known, such as TCGplayer's number, shows the plain card.
+    assert game.card("OP01-001_454513").ref == "onepiece:OP01-001"
     with pytest.raises(net.CatalogError, match="no One Piece card"):
         game.card("OP09-999_p1")
 
 
-def test_one_piece_leaves_out_a_set_that_cannot_be_read_but_not_many(web, monkeypatch, capsys):
-    good, gone = net.download, ["/3/"]
-
-    def download(url):
-        if any(part in url for part in gone):
-            raise net.CatalogError("refused", 403)
-        return good(url)
-
-    monkeypatch.setattr(net, "download", download)
-    assert GAMES["onepiece"].all_ids(("character",)) == ["OP01-001", "OP01-002", "ST01-001"]
-    assert "left out for now: Test" in capsys.readouterr().err
-    # Being refused set after set is not saved as if it were the whole list.
-    (net.CACHE / "onepiece/lists/tcgcsv.json").unlink()
-    monkeypatch.setattr(onepiece, "MISSING", 1)
-    gone.append("/2/")
-    with pytest.raises(net.CatalogError, match="2 One Piece sets could not be read"):
+def test_an_empty_one_piece_list_is_not_saved_as_the_whole_list(web, monkeypatch):
+    monkeypatch.setitem(ONE_PIECE, "data", [_op("OP01-900", "DON!!", kind="DON")])
+    with pytest.raises(net.CatalogError, match="without cards"):
         GAMES["onepiece"].all_ids(("character",))
+    assert not (net.CACHE / "onepiece/lists/dotgg.json").exists()
 
 
-@pytest.mark.parametrize("name", ["index", "cards"])
+@pytest.mark.parametrize("name", ["index", "cards", "tcgcsv"])
 def test_one_piece_pictures_from_the_service_before_are_fetched_again(web, name):
     old = net.CACHE / f"onepiece/lists/{name}.json"  # its list, and a picture that says SAMPLE
     picture = net.CACHE / "onepiece/images/OP01-001.jpg"
@@ -637,7 +702,8 @@ def test_entries_for_every_game_expand_without_repeats(web):
 
 
 def test_kinds_limit_sets_and_games_but_not_single_cards(web, monkeypatch):
-    monkeypatch.setitem(ONE_PIECE, "2", [_op(21, "Boat", "ST01-001", "Stage")])
+    monkeypatch.setitem(ONE_PIECE, "data", [_op("OP01-001", "Red Hat"), _op(
+        "ST01-001", "Boat", kind="STAGE", set_id="ST01", pack="-Test- [ST-01]")])
     kinds = {name: game.default_kinds for name, game in GAMES.items()}
     assert deck.expand(["set:a", "a-3"], kinds) == ["pokemon:a-1", "pokemon:a-3"]
     assert deck.expand(["pokemon:all"], kinds) == ["pokemon:a-1"]
@@ -1058,7 +1124,7 @@ def test_choosing_from_a_list(web, monkeypatch, capsys):
     monkeypatch.setattr(pick, "PAGE", 1)
     answers = iter(["2", "", "", "2"])  # 2 is not on screen until Enter shows it
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    assert pick.one("red hat", ["onepiece"]) == "onepiece:OP01-001_31"
+    assert pick.one("red hat", ["onepiece"]) == "onepiece:OP01-001_p1"
     monkeypatch.setattr("builtins.input", lambda _prompt: "q")
     assert cli.main(["show", "red", "hat"]) == 130
 
@@ -1091,7 +1157,7 @@ def test_defaults_are_every_card_shuffled_stretched_and_upside_down(deck_file, m
                         lambda ref, real=catalog.get_card: seen.append(ref) or real("onepiece:OP01-001"))
     assert cli.main(["slideshow"]) == 130
     everything = ["pokemon:a-1", *(f"onepiece:{card_id}" for card_id in (
-        "OP01-001", "OP01-002", "ST01-001", "OP01-001_31"))]  # no trainers, no other games
+        "OP01-001", "OP01-002", "ST01-001", "OP01-001_p1"))]  # no trainers, no other games
     games = [ref.partition(":")[0] for ref in seen]
     assert all(one != two for one, two in zip(games[:8], games[1:8]))  # the games take turns
     assert set(seen[:8]) == set(everything)  # one round shows every card
@@ -1106,6 +1172,38 @@ def test_source_list_shows_only_the_list(deck_file):
     config = settings.load()
     assert cli._cards(parser.parse_args(["next"]), config)[0] == "pokemon:base1-4"
     assert len(cli._cards(parser.parse_args(["slideshow", "--all"]), config)) == 5
+
+
+def test_clearing_several_times_waits_between_and_always_sleeps(deck_file, clock, monkeypatch,
+                                                               capsys):
+    driver, calls = _pretend_driver()
+    monkeypatch.setattr(display, "send", lambda *args: (REAL_SEND(*args), clock.slept.append("drawn")))
+    monkeypatch.setattr(display, "load_driver", lambda panel: driver)
+    assert cli.main(["clear", "--times", "5"]) == 0
+    assert calls == ["init", "display", "sleep", "exit True"] * 5
+    # A full rest before every refresh but the first, and nothing drawn in between.
+    assert clock.slept == ["drawn", *[180, "drawn"] * 4]
+    assert "White 5 of 5" in capsys.readouterr().out
+    assert display.cooldown_left(PANELS["epd3in7"]) == 180
+
+
+def test_clearing_stopped_with_ctrl_c_still_puts_the_panel_to_sleep(deck_file, clock, monkeypatch):
+    driver, calls = _pretend_driver("display", KeyboardInterrupt())
+    monkeypatch.setattr(display, "send", REAL_SEND)
+    monkeypatch.setattr(display, "load_driver", lambda panel: driver)
+    assert cli.main(["clear", "--times", "5"]) == 130
+    assert calls == ["init", "display", "sleep", "exit True"]
+    with cli._only_slideshow():  # and a slideshow may run again
+        pass
+
+
+def test_clearing_several_times_needs_the_slideshow_stopped(deck_file, clock, capsys):
+    with cli._only_slideshow():
+        assert cli.main(["clear", "--times", "5"]) == 1
+    assert "autostart off" in capsys.readouterr().err and clock.drawn == 0
+    assert cli.main(["clear", "--times", "11"]) == 1
+    assert "1 to 10" in capsys.readouterr().err and clock.drawn == 0
+    assert cli.main(["clear"]) == 0 and clock.drawn == 1  # once is as before
 
 
 def test_only_one_slideshow_runs(deck_file, capsys):

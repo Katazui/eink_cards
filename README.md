@@ -76,6 +76,7 @@ eink_cards slideshow                         # keep changing cards
 eink_cards slideshow --list                  # only the cards in your list
 eink_cards slideshow --cards pokemon:set:base1
 eink_cards clear                             # blank the panel before storing it
+eink_cards clear --times 5                   # fade a picture left on for too long (12 minutes)
 ```
 
 Add `--out card.png` to save a picture instead of using the panel.
@@ -138,7 +139,7 @@ Images download as each card comes up.
 | Game | Name in commands | Shown at first | Cards and images from |
 |---|---|---|---|
 | Pokémon | `pokemon` | yes | [TCGdex](https://tcgdex.dev) |
-| One Piece | `onepiece` | yes | [TCGCSV](https://tcgcsv.com), with pictures from [TCGplayer](https://www.tcgplayer.com) |
+| One Piece | `onepiece` | yes | [DotGG](https://onepiece.gg) |
 | Magic: The Gathering | `magic` | no | [Scryfall](https://scryfall.com) |
 | Yu-Gi-Oh! | `yugioh` | no | [YGOPRODeck](https://ygoprodeck.com) |
 
@@ -497,7 +498,7 @@ Ideas, fixes and photos of your build are all welcome as [issues](https://github
 
 - 🎬 **[zeroshot](https://www.youtube.com/@zeroshotrobots)**, whose video [*I built an e-ink Pokemon card that holds EVERY card*](https://www.youtube.com/watch?v=YPbzR0cAHUI) started all this.
 - 🖥️ **[Waveshare](https://github.com/waveshareteam/e-Paper)**, for the panels and for publishing their drivers. They are downloaded when you set up, not copied into this project.
-- 🗂️ **[TCGdex](https://tcgdex.dev)**, **[TCGCSV](https://tcgcsv.com)**, **[Scryfall](https://scryfall.com)** and **[YGOPRODeck](https://ygoprodeck.com)**, who run free card databases for everyone. If you enjoy this, consider supporting them.
+- 🗂️ **[TCGdex](https://tcgdex.dev)**, **[DotGG](https://onepiece.gg)**, **[Scryfall](https://scryfall.com)** and **[YGOPRODeck](https://ygoprodeck.com)**, who run free card databases for everyone. If you enjoy this, consider supporting them.
 
 ## ⚖️ Licence and small print
 

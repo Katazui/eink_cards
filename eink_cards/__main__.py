@@ -38,6 +38,9 @@ EXAMPLES = """examples:
   eink_cards delete onepiece         delete the saved One Piece cards
   eink_cards delete all              delete every saved card
 
+  eink_cards clear                   blank the panel before storing it
+  eink_cards clear --times 5         fade an old picture that will not go away
+
   eink_cards settings                see every setting
   eink_cards settings fit whole      change one
   eink_cards flip off                turn cards the other way up
@@ -53,6 +56,7 @@ SWITCHES = {"shuffle": "random order", "flip": "turn cards upside down",
             "caption": "show the name, set and rarity",
             "offline": "show only cards saved on this Pi"}
 STATE = "state.json"
+MAX_CLEARS = 10  # more white refreshes than this fade nothing further
 
 
 def _state() -> dict:
@@ -305,6 +309,27 @@ def _delete(words: list[str], config: dict) -> None:
         _apply()
 
 
+def _clear(args, config: dict) -> None:
+    """Blank the panel. Several times over fades a picture that was left on for long."""
+    panel = get_panel(args.panel)
+    if not 1 <= args.times <= MAX_CLEARS:
+        raise ValueError(f"--times can be from 1 to {MAX_CLEARS}")
+    blank = Image.new("RGB", canvas_size(panel, _look(args, config).orientation), "white")
+    frame = to_frame(blank, panel, "none")
+    if args.out or args.times == 1:
+        _output(frame, args.out)
+        return
+    # A slideshow would draw a card between two of these, so it must not be running.
+    with _only_slideshow():
+        print(f"Clearing {args.times} times takes about "
+              f"{(args.times - 1) * panel.cooldown / 60:.0f} minutes, because the panel rests "
+              "between refreshes.\nCtrl+C stops it, and the panel is put to sleep either way.")
+        for number in range(1, args.times + 1):
+            print(f"White {number} of {args.times}", flush=True)
+            show(frame)  # takes its turn, waits for the cooldown and ends in sleep
+    print("Done. Start the slideshow again with: eink_cards autostart on")
+
+
 def _list_sets(args, games: list[str]) -> None:
     wanted = " ".join(args.name).lower()
     for game in (GAMES[name] for name in games):
@@ -429,7 +454,10 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     gone.add_argument("what", nargs="*", metavar="WHAT",
                       help="a game, a set such as pokemon:set:base1, a card's name or id, "
                            "or all; leave out to see how many are saved")
-    commands.add_parser("clear", parents=[look], help="blank the panel, for storage")
+    blank = commands.add_parser("clear", parents=[look], help="blank the panel, for storage")
+    blank.add_argument("--times", type=int, default=1, metavar="N",
+                       help=f"blank it N times, up to {MAX_CLEARS}, to fade a picture that "
+                            "was left on for a long time; 5 takes about 12 minutes")
     find = commands.add_parser("search", parents=[game], help="find cards by name")
     find.add_argument("name", nargs="+")
     sets = commands.add_parser("sets", parents=[game], help="list sets")
@@ -517,9 +545,7 @@ def _run(args, config: dict) -> None:
         if config["source"] == "list":
             _apply()
     elif args.command == "clear":
-        panel = get_panel(args.panel)
-        blank = Image.new("RGB", canvas_size(panel, _look(args, config).orientation), "white")
-        _output(to_frame(blank, panel, "none"), args.out)
+        _clear(args, config)
     elif args.command == "show" and args.card == ["sample"]:
         _draw(sample.sample_card(), sample.LINES, args, config)
     elif args.command == "show":
