@@ -1,10 +1,25 @@
 # 🃏 eink_cards
 
-**Turn a Raspberry Pi and an e-ink screen into a little frame that shows trading cards.** One card at a time, a new one every few minutes, no glow and almost no power. Pokémon and One Piece out of the box, Magic and Yu-Gi-Oh! when you switch them on.
+<h2 align="center">🙏 Inspired by <a href="https://www.youtube.com/@zeroshotrobots">zeroshot</a></h2>
+
+<p align="center">
+  <b>🎬 <a href="https://www.youtube.com/watch?v=YPbzR0cAHUI">I built an e-ink Pokemon card that holds EVERY card</a></b><br>
+  The idea is zeroshot's, and that video is the reason this exists. <b>Go and watch it first.</b>
+</p>
+
+---
+
+**Turn a Raspberry Pi and an e-ink screen into a little frame that shows trading cards.** One card at a time, a new one every few minutes, no glow and almost no power. Pokémon and One Piece out of the box, Magic, Yu-Gi-Oh! and Disney Lorcana when you switch them on.
+
+<p align="center">
+  <img src="docs/build.png" width="340" alt="A white 3D-printed case holding a 3.7 inch e-ink panel that shows a One Piece card in four grays">
+</p>
+
+<p align="center"><i>My build: a Raspberry Pi 3A+ behind a Waveshare 3.7" panel, in the <a href="#-the-case">printed case</a>.</i></p>
 
 ![The made-up sample card as six kinds of panel show it](docs/panels.png)
 
-*The built-in sample card, as six kinds of panel show it. No real card art is in this project.*
+*The built-in sample card, as six kinds of panel show it. No card image files are in this project; the photo above is the only place a real card appears, on the screen of my own build.*
 
 - 🎴 **Every card, or just yours.** Shuffle through whole games, or keep a list of favourites.
 - 🖥️ **85 Waveshare panels.** Black and white, grays, red, yellow, and 4, 6 or 7 colours.
@@ -12,11 +27,9 @@
 - 🛟 **Kind to the panel.** It rests between refreshes and always powers the panel down.
 - 🤝 **Kind to the card sites.** One image at a time, saved once, never asked for twice.
 
-> 🙏 **Inspired by [zeroshot](https://www.youtube.com/@zeroshotrobots)** and the video [*I built an e-ink Pokemon card that holds EVERY card*](https://www.youtube.com/watch?v=YPbzR0cAHUI). Go and watch it, it is the reason this exists.
-
 ## 📑 Contents
 
-[What you need](#-what-you-need) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
+[What you need](#-what-you-need) · [The case](#-the-case) · [Set up](#-set-up) · [Show cards](#-show-cards) · [Your list](#-your-list) · [Games and types](#-choose-games-and-types-of-card) · [Settings](#%EF%B8%8F-settings) · [Supported panels](#%EF%B8%8F-supported-panels) · [Looking after the panel](#-looking-after-the-panel) · [Problems](#-when-something-goes-wrong) · [Try it without a Pi](#-try-it-without-a-pi) · [How it works](#-how-it-works) · [Add a game or a panel](#-add-a-game-or-a-panel) · [Thanks](#-thanks) · [Licence](#%EF%B8%8F-licence-and-small-print)
 
 ## 🛒 What you need
 
@@ -25,9 +38,51 @@
 | 🍓 A Raspberry Pi with the 40-pin header | Built on a Pi 3A+. A Zero 2 W, 3, 4 or 5 should work the same way. |
 | 🖥️ A Waveshare e-Paper panel | One of the [supported panels](#%EF%B8%8F-supported-panels), as a HAT or with its driver board. |
 | 💾 A microSD card | With Raspberry Pi OS 12 (Bookworm) or newer. The Lite version is enough. |
+| 🔌 A power supply for your Pi | The panel takes its power from the Pi, so it needs none of its own. |
 | 📶 Wi-Fi | To fetch cards. After that it can run [without](#-without-a-connection). |
 
-Want a case? [`case/HANDOFF.md`](case/HANDOFF.md) is a design brief with the measurements for the 3.7" panel on a Pi 3A+.
+### 🔩 The build in the photo
+
+This is the one combination that has been seen working, so it is the safest to copy.
+
+| Part | What I used |
+|---|---|
+| 🍓 Computer | Raspberry Pi 3 Model A+: 512 MB of memory, Wi-Fi built in, 40-pin header already soldered on |
+| 🖥️ Panel | Waveshare 3.7inch e-Paper HAT: 480 × 280, four grays (black, dark gray, light gray, white). It plugs straight onto the 40 pins, no wires. Its name here is `epd3in7`. |
+| 💾 Storage | A microSD card with Raspberry Pi OS (Debian 13, Python 3.13) |
+| 🔌 Power | A 5 V micro-USB supply. Raspberry Pi recommends 2.5 A for the 3A+. |
+| 📦 Case | 3D printed from [`case/e-ink-card-display-case.stl`](case/e-ink-card-display-case.stl) |
+| 🪛 Screws | Two M2.5 screws, about 6 mm long, to hold the case together |
+
+### ✅ Requirements
+
+- **Raspberry Pi OS 12 (Bookworm) or newer**, which brings Python 3.11 or newer. `setup.sh` checks this and stops with a reason if it is older.
+- **The 40-pin header**, because the panel talks to the Pi over SPI. `setup.sh` turns SPI on for you.
+- **An internet connection** for setting up and for fetching cards. Saved cards then work [without one](#-without-a-connection).
+- **A user who can use `sudo`**, as on a fresh Raspberry Pi OS. Setting up installs a few packages.
+- **512 MB of memory is enough.** It was built on exactly that.
+
+### 🧩 Compatibility
+
+| | |
+|---|---|
+| 🍓 **Raspberry Pi** | **3A+: seen working.** Zero 2 W, 3B, 3B+, 4 and 5 should work the same way but have not been tried. A Zero 2 W needs its header soldered on (the Zero 2 WH comes with it). |
+| 🚫 **Other boards** | A Pico, ESP32 or Arduino will not work. It needs a Pi that runs Raspberry Pi OS. |
+| 🖥️ **Panels** | Waveshare only: [85 of them](#%EF%B8%8F-supported-panels). The 3.7" has been seen working; the others are checked against Waveshare's own drivers. Panels from other makers are not supported. |
+| 🎮 **Games** | Pokémon and One Piece from the start. Magic, Yu-Gi-Oh! and Disney Lorcana when you [switch them on](#-choose-games-and-types-of-card). |
+| 📦 **Case** | Only the Pi 3A+ with the 3.7" HAT. Other sizes need their own. |
+
+If you try another Pi or panel, please [say how it went](https://github.com/Katazui/eink_cards/issues), working or not.
+
+### 📦 The case
+
+[`case/e-ink-card-display-case.stl`](case/e-ink-card-display-case.stl) is the case in the photo, for a Pi 3A+ with the 3.7" HAT plugged onto it. Click it on GitHub to turn it around in 3D.
+
+- **Two parts in one file**, laid flat and in millimetres: a front frame with the window, and a back shell.
+- **Two M2.5 screws hold it together.** They go in through the end of the back shell, 45 mm apart, and bite into two blocks on the frame. About 6 mm long is right: the holes leave room for 8 mm under the head. The heads sit in recesses, so nothing sticks out.
+- **Mind the glass and the ribbon cable** when closing it. Nothing should press on either.
+
+Want to design your own? [`case/HANDOFF.md`](case/HANDOFF.md) is the brief this one was made from, with the measurements of the 3.7" panel on a Pi 3A+.
 
 ## 🚀 Set up
 
@@ -516,7 +571,7 @@ Ideas, fixes and photos of your build are all welcome as [issues](https://github
 
 That is a summary; the [licence](LICENSE) itself is what counts. If you show off something made with it, a link back to this page is much appreciated. 💛
 
-**The cards are not mine, or yours.** Card names, artwork and logos belong to their owners. No card images are part of this project: each one is downloaded to your own Pi when it is shown, and stays there. Please keep it personal: do not sell devices loaded with card art, and do not use this to copy a whole catalogue.
+**The cards are not mine, or yours.** Card names, artwork and logos belong to their owners. No card image files are part of this project: each one is downloaded to your own Pi when it is shown, and stays there. The one photo of my build shows a card on its screen, and that card belongs to its owners like any other. Please keep it personal: do not sell devices loaded with card art, and do not use this to copy a whole catalogue.
 
 This is an unofficial fan project. It is not affiliated with, endorsed or sponsored by The Pokémon Company, Nintendo, Creatures, GAME FREAK, Bandai, Shueisha, Toei Animation, Konami, Wizards of the Coast, Waveshare, or any of the card services above. All trademarks belong to their owners.
 
