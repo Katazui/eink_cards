@@ -55,7 +55,7 @@ More in [games and types](#-choose-games-and-types-of-card).
 |---|---|---|
 | Where a card comes from | Downloaded as it comes up, one at a time, then saved on the Pi | Only from the cards already saved on the Pi |
 | Needs Wi-Fi | Yes | No |
-| How many cards | Everything in your games, or your list | What you saved. The newest 1,000 are kept unless you ask for more. |
+| How many cards | Everything in your games, or your list | What you saved. The newest 1,000 are kept unless you ask for more, by number or by size. |
 | How to switch to it | `eink_cards offline off` | `eink_cards download 200`, then `eink_cards offline on` |
 | If Wi-Fi drops | It carries on with saved cards until Wi-Fi is back | Nothing changes |
 
@@ -174,7 +174,7 @@ Add `--out card.png` to save a picture instead of using the panel.
 
 ### 📴 Without a connection
 
-Each image is downloaded once and then reused; the newest 1,000 are kept (`eink_cards settings keep 3000` keeps more, and `keep all` every one). To stock up while you have a connection:
+Each image is downloaded once and then reused, so the cards on the Pi grow as the slideshow runs. The newest 1,000 are kept, about 300 MB. `eink_cards settings keep 3000` keeps more, and `keep 24GB` sets a size instead: the oldest make way when it is reached. `keep all` never deletes any, which is not advised. Whatever you choose, 1 GB of the Pi's disk is left free. To stock up while you have a connection:
 
 ```bash
 eink_cards download 200                      # save 200 more cards, about one a second
@@ -323,7 +323,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `offline` | `on` shows only cards saved on the Pi |
 | `night` | hours when cards change less often, such as `21:00-09:00` or `9pm-9am`, or `off` |
 | `night_minutes` | minutes between cards in those hours |
-| `keep` | how many saved cards to keep before the oldest are deleted, or `all` |
+| `keep` | how many saved cards to keep before the oldest are deleted, a size such as `24GB`, or `all` |
 | `powersave` | `on` switches the Pi off between cards, with a [PiSugar 3 battery](#-off-between-cards) |
 | `minutes` | time between slideshow cards, at least 3 |
 | `flip` | `on` turns the card 180°; choose what suits how your panel is mounted |

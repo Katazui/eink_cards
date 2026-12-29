@@ -602,6 +602,10 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(net, "CACHE", tmp_path)
     monkeypatch.setattr(net, "offline", False)
     monkeypatch.setattr(catalog, "keep", 1000)
+    monkeypatch.setattr(catalog, "keep_bytes", 0)
+    # The tests' folder may be on a small disk in memory, which would look nearly full.
+    monkeypatch.setattr(catalog.shutil, "disk_usage",
+                        lambda _path: types.SimpleNamespace(free=20 * catalog.FREE))
     monkeypatch.setattr(net, "download", download)
     monkeypatch.setattr(magic, "PAUSE", 0)
     monkeypatch.setattr(lorcana, "PAUSE", 0)
@@ -1001,9 +1005,65 @@ def test_keep_decides_how_many_saved_cards_stay(deck_file, monkeypatch, capsys):
     assert settings.load()["keep"] == 0 and "keep is all" in capsys.readouterr().out
     assert cli.main(["download", "1001", "--game", "pokemon"]) == 0  # as many as there are
     assert len(catalog.saved()) == 3 and "all are kept" in capsys.readouterr().out
-    for wrong in ("0", "-5", "many"):
+    for wrong in ("0", "-5", "many", "5MB", "2TB"):
         assert cli.main(["settings", "keep", wrong]) == 1
     assert settings.load()["keep"] == 0
+
+
+def _save_images(tmp_path, count, size):
+    """Made-up saved images of `size` bytes each, oldest first."""
+    paths = []
+    for number in range(count):
+        path = tmp_path / "pokemon" / "images" / f"a-{number}.png"
+        net.save(path, bytes(size))
+        os.utime(path, (number, number))
+        catalog._trim(path)
+        paths.append(path)
+    return paths
+
+
+def test_keep_can_be_a_size(deck_file, monkeypatch, tmp_path, capsys):
+    assert cli.main(["settings", "keep", "0.1", "gb"]) == 0
+    assert 'keep = "0.1GB"' in deck_file.read_text() and "keep is 0.1GB" in capsys.readouterr().out
+    assert settings.kept(settings.load()["keep"]) == (0, 100_000_000)
+    assert cli.main(["download", "0"]) == 1  # sets the limits, as every command does
+    assert (catalog.keep, catalog.keep_bytes) == (0, 100_000_000)
+    monkeypatch.setattr(catalog, "keep_bytes", 1000)
+    paths = _save_images(tmp_path, 12, 100)
+    # The eleventh went over, so the oldest made way, and a little more to save counting.
+    assert [path.exists() for path in paths] == [False] * 2 + [True] * 10
+    assert json.loads((tmp_path / "images.json").read_text()) == [10, 1000]
+    deck_file.write_text(deck_file.read_text().replace('"0.1GB"', '"lots"'))
+    assert cli.main(["settings"]) == 1 and "24GB" in capsys.readouterr().err
+
+
+def test_saved_images_never_fill_the_disk(web, monkeypatch, tmp_path):
+    free = [5 * catalog.FREE]
+    monkeypatch.setattr(catalog.shutil, "disk_usage",
+                        lambda _path: types.SimpleNamespace(free=free[0]))
+    monkeypatch.setattr(catalog, "keep", 0)  # every one is kept
+    paths = _save_images(tmp_path, 3, 100)
+    free[0] = catalog.FREE - 150
+    newest = tmp_path / "pokemon" / "images" / "a-9.png"
+    net.save(newest, bytes(100))
+    catalog._trim(newest)
+    # Two of 100 bytes cover the 150 that were short; the card being shown stays.
+    assert [path.exists() for path in paths] == [False, False, True] and newest.exists()
+    free[0] = 0
+    catalog._trim(newest)
+    assert newest.exists() and not paths[2].exists()
+
+
+def test_keep_says_what_the_disk_can_hold(deck_file, monkeypatch, capsys):
+    monkeypatch.setattr(catalog.shutil, "disk_usage",
+                        lambda _path: types.SimpleNamespace(free=21 * catalog.FREE))
+    assert cli.main(["settings", "keep", "24GB"]) == 0
+    assert "room for about 20.0 GB" in capsys.readouterr().out
+    assert cli.main(["settings", "keep", "all"]) == 0
+    assert "Not advised" in capsys.readouterr().out
+    assert cli.main(["settings", "keep", "500"]) == 0
+    said = capsys.readouterr().out
+    assert "keep is 500" in said and "room for" not in said and "Not advised" not in said
 
 
 def test_slideshow_uses_saved_cards_when_the_connection_drops(deck_file, monkeypatch, capsys):

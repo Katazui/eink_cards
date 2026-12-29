@@ -372,8 +372,9 @@ def _download(args, config: dict) -> None:
 def _saved_summary() -> None:
     refs = catalog.saved()
     size = sum(path.stat().st_size for path in web.CACHE.glob("*/images/*"))
-    print(f"{len(refs)} cards are saved on this Pi ({size / 1e6:.0f} MB, "
-          + (f"newest {catalog.keep} kept)" if catalog.keep else "all are kept)"))
+    most = (f"newest {catalog.keep} kept" if catalog.keep else
+            f"newest {catalog.keep_bytes / 1e9:g} GB kept" if catalog.keep_bytes else "all are kept")
+    print(f"{len(refs)} cards are saved on this Pi ({size / 1e6:.0f} MB, {most})")
 
 
 def _delete(words: list[str], config: dict) -> None:
@@ -522,6 +523,16 @@ def _change(name: str, words: list[str]) -> None:
             battery.no_wake()
         except BatteryError:
             pass  # no board to tell
+    if name == "keep" and words:
+        cards, size = settings.kept(settings.load()["keep"])
+        room = catalog.room()
+        if not cards and not size:
+            print("Not advised: nothing is deleted until the Pi's disk is nearly full "
+                  f"(1 GB is always left free).\nA size is safer, such as: eink_cards settings keep "
+                  f"{max(1, int(room / 2e9))}GB")
+        elif size > room:
+            print(f"This Pi's disk has room for about {max(room, 0) / 1e9:.1f} GB of cards (1 GB is "
+                  "always left free),\nso the oldest make way from there on.")
     if name == "panel" and words and not has_driver(get_panel(value)):
         print(f"Now get its driver with: .venv/bin/python tools/fetch_driver.py {value}")
     if words and not _apply() and name in (*CHOICES, "flip", "caption"):
@@ -588,7 +599,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
     ahead = commands.add_parser("download", parents=[mix, game],
                                 help="save cards now, to show without a connection")
     ahead.add_argument("count", nargs="?", type=int, default=100,
-                       help="how many more cards, up to the `keep` setting (default: 100)")
+                       help="how many more cards, up to a `keep` in cards (default: 100)")
     gone = commands.add_parser("delete", help="delete saved cards from this Pi, to free space")
     gone.add_argument("what", nargs="*", metavar="WHAT",
                       help="a game, a set such as pokemon:set:base1, a card's name or id, "
@@ -634,7 +645,7 @@ def _parser(config: dict) -> argparse.ArgumentParser:
 
 def _run(args, config: dict) -> None:
     web.offline = getattr(args, "offline", False)
-    catalog.keep = config["keep"]
+    catalog.keep, catalog.keep_bytes = settings.kept(config["keep"])
     if args.command == "panels":
         _list_panels(args.text, config)
     elif args.command == "games":

@@ -16,6 +16,7 @@ from .panels import CHOICES, PANELS, Look, Panel, get_panel
 
 DECK = Path(__file__).resolve().parent.parent / "deck.toml"
 EXAMPLE = DECK.with_name("deck.example.toml")  # what a new deck.toml starts as
+LEAST = 100_000_000  # the smallest size `keep` takes, about 300 cards
 SWITCHES = ("shuffle", "balance", "offline", "flip", "caption", "powersave")
 DEFAULTS = {"games": list(SHOWN), "source": "all", "shuffle": True, "balance": True, "offline": False,
             "minutes": 10, "night": "off", "night_minutes": 30, "keep": 1000, "flip": True, "cards": [],
@@ -31,7 +32,7 @@ ABOUT = {
     "minutes": "time between slideshow cards",
     "night": "hours when cards change less often",
     "night_minutes": "time between cards in those hours",
-    "keep": "how many saved cards to keep",
+    "keep": "how many saved cards to keep, or how much space",
     "powersave": "on a battery, switch the Pi off between cards",
     "flip": "turn the card upside down",
     "caption": "show the name, set and rarity",
@@ -73,12 +74,27 @@ def load() -> dict:
     if (isinstance(config["night_minutes"], bool)
             or not isinstance(config["night_minutes"], (int, float)) or config["night_minutes"] <= 0):
         raise ValueError("night_minutes in deck.toml must be a number")
-    if isinstance(config["keep"], bool) or not isinstance(config["keep"], int) or config["keep"] < 0:
-        raise ValueError("keep in deck.toml must be a number of cards, or 0 to keep every one")
+    try:
+        kept(config["keep"])
+    except ValueError:
+        raise ValueError('keep in deck.toml must be a number of cards, a size such as "24GB", '
+                         "or 0 to keep every one") from None
     if (not isinstance(config["cards"], list)
             or not all(isinstance(entry, str) for entry in config["cards"])):
         raise ValueError("cards in deck.toml must be a list of entries in quotes")
     return config
+
+
+def kept(value) -> tuple[int, int]:
+    """What `keep` allows, as (cards, bytes). 0 is no limit of that sort."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value, 0
+    found = re.fullmatch(r"(\d+(?:\.\d+)?) ?(MB|GB)", value) if isinstance(value, str) else None
+    size = int(float(found[1]) * (1e6 if found[2] == "MB" else 1e9)) if found else 0
+    if size < LEAST:
+        raise ValueError("keep must be a number of cards such as 1000, a size such as 24GB "
+                         "(100MB or more), or all")
+    return 0, size
 
 
 def _clock(text: str) -> int | None:
@@ -136,7 +152,7 @@ def options(name: str) -> str:
         return ", ".join([*GAMES[name.removesuffix("_kinds")].kinds, "all", "default"])
     return {"panel": "a name from: eink_cards panels", "games": ", ".join([*GAMES, "all"]),
             "minutes": "a number", "night_minutes": "a number",
-            "night": "hours such as 21:00-09:00 or 9pm-9am, or off", "keep": "a number, or all",
+            "night": "hours such as 21:00-09:00 or 9pm-9am, or off", "keep": "a number of cards, a size such as 24GB, or all",
             "source": "all, list"}.get(name, "on, off")
 
 
@@ -176,7 +192,9 @@ def _parse(name: str, words: list[str], config: dict):
             return 0
         if word.isdecimal() and int(word) > 0:
             return int(word)
-        raise ValueError("keep must be a number of cards, such as 1000, or all")
+        size = "".join(words).upper()
+        kept(size)  # or says what it can be
+        return size
     raise ValueError(f"{name} can be: {options(name)}")
 
 

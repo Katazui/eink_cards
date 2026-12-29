@@ -8,6 +8,9 @@ Entries, as used in deck.toml and on the command line:
 Without a game (base1-4, set:base1), Pokemon is meant.
 """
 
+import json
+import shutil
+import sys
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -17,9 +20,13 @@ from . import web
 from .games import DEFAULT, GAMES, Card, Game
 from .web import CatalogError
 
-# How many saved images are kept, which the command line sets from `keep` in
-# deck.toml. The oldest are deleted beyond it; 0 keeps every one.
+# How many saved images are kept, and how many bytes of them, which the command
+# line sets from `keep` in deck.toml. The oldest are deleted beyond either; 0 is
+# no limit of that sort.
 keep = 1000  # about 300 MB
+keep_bytes = 0
+FREE = 1_000_000_000  # always left free on the disk, whatever `keep` says: a full one stops the Pi
+SLACK = 0.01  # at a limit in bytes this much is cleared at once, so not every card has to count
 
 
 def parse(entry: str) -> tuple[Game, str, str]:
@@ -143,7 +150,10 @@ def get_image(card: Card) -> Image.Image:
     path = web.CACHE / card.game / "images" / f"{web.safe_name(card.id)}{suffix}"
     if not path.exists():
         web.save(path, web.download(card.image_url))
-        _trim()
+        try:
+            _trim(path)
+        except OSError as error:  # tidying must never stop a card from being shown
+            print(f"Could not tidy the saved cards: {error}", file=sys.stderr)
     try:
         with Image.open(path) as image:
             image.load()
@@ -153,9 +163,47 @@ def get_image(card: Card) -> Image.Image:
         raise CatalogError(f"the image for {card.ref} was damaged: {error}") from error
 
 
-def _trim() -> None:
-    if not keep:
-        return
-    images = sorted(web.CACHE.glob("*/images/*"), key=lambda p: p.stat().st_mtime)
-    for old in images[:-keep]:
-        old.unlink(missing_ok=True)
+def room() -> int:
+    """How many bytes of images this Pi's disk can hold, leaving FREE."""
+    held = sum(path.stat().st_size for path in web.CACHE.glob("*/images/*"))
+    return held + shutil.disk_usage(web.CACHE).free - FREE
+
+
+def _trim(new: Path) -> None:
+    """Delete the oldest images beyond `keep`, or when the disk is nearly full.
+
+    Counting every file takes seconds once there are tens of thousands, so the
+    count and bytes are noted in cache/images.json and only checked against the
+    files when a limit seems reached. Deleting by hand makes the note too high,
+    never too low, which costs one more check and nothing else.
+    """
+    note = web.CACHE / "images.json"
+    short = FREE - shutil.disk_usage(web.CACHE).free
+    try:
+        count, size = json.loads(note.read_text())
+        count, size = count + 1, size + new.stat().st_size
+        sure = False
+    except (OSError, ValueError, TypeError):
+        count = size = 0
+        sure = True  # nothing noted yet
+    if sure or short > 0 or (keep and count > keep) or (keep_bytes and size > keep_bytes):
+        images = []
+        for path in web.CACHE.glob("*/images/*"):
+            try:
+                found = path.stat()
+            except OSError:  # deleted meanwhile by another command
+                continue
+            images.append((found.st_mtime, found.st_size, path))
+        images.sort(key=lambda image: image[:2])
+        count, size = len(images), sum(image[1] for image in images)
+        most = size
+        if keep_bytes and size > keep_bytes:
+            most = keep_bytes * (1 - SLACK)
+        if short > 0:
+            most = min(most, size - short)
+        for _, length, old in images:
+            if old == new or (count <= (keep or count) and size <= most):
+                break  # the card about to be shown always stays
+            old.unlink(missing_ok=True)
+            count, size = count - 1, size - length
+    web.save(note, json.dumps([count, size]).encode())
