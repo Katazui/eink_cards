@@ -88,7 +88,7 @@ PANELS = {
         Panel("epd1in54_V2", '1.54" black/white (V2)', 200, 200, MONO, "mono_full"),
         Panel("epd2in13", '2.13" black/white (V1)', 122, 250, MONO, "mono_lut"),
         Panel("epd2in13_V2", '2.13" black/white (V2)', 122, 250, MONO, "mono_full"),
-        Panel("epd2in13_V3", '2.13" black/white (V3)', 122, 250, MONO, "mono"),
+        Panel("epd2in13_V3", '2.13" black/white (V3)', 122, 250, MONO, "mono", proven=True),
         Panel("epd2in13_V4", '2.13" black/white (V4)', 122, 250, MONO, "mono"),
         Panel("epd2in13d", '2.13" black/white, flexible (D)', 104, 212, MONO, "mono"),
         Panel("epd2in66", '2.66" black/white', 152, 296, MONO, "mono_full"),

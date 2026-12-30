@@ -77,7 +77,7 @@ More in [without a connection](#-without-a-connection).
 
 ### 🔩 The build in the photo
 
-This is the one combination that has been seen working, so it is the safest to copy.
+This is the combination everything was built on, so it is the safest to copy.
 
 | Part | What I used |
 |---|---|
@@ -102,7 +102,7 @@ This is the one combination that has been seen working, so it is the safest to c
 |---|---|
 | 🍓 **Raspberry Pi** | **3A+: seen working.** Zero 2 W, 3B, 3B+, 4 and 5 should work the same way but have not been tried. A Zero 2 W needs its header soldered on (the Zero 2 WH comes with it). |
 | 🚫 **Other boards** | A Pico, ESP32 or Arduino will not work. It needs a Pi that runs Raspberry Pi OS. |
-| 🖥️ **Panels** | Waveshare only: [85 of them](#%EF%B8%8F-supported-panels). The 3.7" has been seen working; the others are checked against Waveshare's own drivers. Panels from other makers are not supported. |
+| 🖥️ **Panels** | Waveshare only: [85 of them](#%EF%B8%8F-supported-panels). The 3.7" and the 2.13" (V3) have been seen working; the others are checked against Waveshare's own drivers. Panels from other makers are not supported. |
 | 🎮 **Games** | Pokémon and One Piece from the start. Magic, Yu-Gi-Oh! and Disney Lorcana when you [switch them on](#-choose-games-and-types-of-card). |
 | 📦 **Case** | Only the Pi 3A+ with the 3.7" HAT. Other sizes need their own. |
 
@@ -427,7 +427,9 @@ eink_cards settings panel epd7in3e           # change yours
 | ⚫⚪🟡🔴🔵🟢 Six colours (Spectra 6) | E | 3 |
 | ⚫⚪🟢🔵🔴🟡🟠 Seven colours (ACeP) | F | 3 |
 
-**How sure is "supported"?** ✅ marks a panel that someone has seen working on the real thing. So far that is only the 3.7". Every other panel is checked by running Waveshare's real driver against a pretend connection: the picture has the right size, every ink reaches the driver as something different, and white is what the driver itself calls white. That catches wiring-in-software mistakes, but it is not the same as seeing it. **If you try one, please [say how it went](https://github.com/Katazui/eink_cards/issues)**, working or not.
+**How sure is "supported"?** ✅ marks a panel that someone has seen working on the real thing. So far that is the 3.7" and the 2.13" (V3). Every other panel is checked by running Waveshare's real driver against a pretend connection: the picture has the right size, every ink reaches the driver as something different, and white is what the driver itself calls white. That catches wiring-in-software mistakes, but it is not the same as seeing it. **If you try one, please [say how it went](https://github.com/Katazui/eink_cards/issues)**, working or not.
+
+**How small is too small?** The 2.13" (V3) shows a card in 122 × 170 black or white dots. From across a room that looks good. Up close you see the dots, and a card's small print is only two or three dots tall, which no `dither` can make readable. For a card you can read at arm's length, choose a larger panel or one with grays.
 
 <details>
 <summary><b>⚫⚪ Black and white (17)</b></summary>
@@ -439,7 +441,7 @@ eink_cards settings panel epd7in3e           # change yours
 | 1.54" black/white (V2) | `epd1in54_V2` | 200 × 200 |
 | 2.13" black/white (V1) | `epd2in13` | 122 × 250 |
 | 2.13" black/white (V2) | `epd2in13_V2` | 122 × 250 |
-| 2.13" black/white (V3) | `epd2in13_V3` | 122 × 250 |
+| 2.13" black/white (V3) ✅ | `epd2in13_V3` | 122 × 250 |
 | 2.13" black/white (V4) | `epd2in13_V4` | 122 × 250 |
 | 2.13" black/white, flexible (D) | `epd2in13d` | 104 × 212 |
 | 2.66" black/white | `epd2in66` | 152 × 296 |

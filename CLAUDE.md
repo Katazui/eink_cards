@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Shows trading cards on an e-ink panel. It is built on a Raspberry Pi 3A+ (512 MB RAM, Debian 13, Python 3.13) with a Waveshare 3.7" 4-gray panel, the only panel seen working on real hardware (`proven` in `panels.py`). The other 84 panels are checked against Waveshare's real drivers on a pretend connection. It must keep working on Python 3.11 (Raspberry Pi OS 12). Pokemon and One Piece are shown by default; Magic, Yu-Gi-Oh and Disney Lorcana are supported but hidden (`SHOWN` in `games/__init__.py`). New games and panels should each need only one new entry.
+Shows trading cards on an e-ink panel. It is built on a Raspberry Pi 3A+ (512 MB RAM, Debian 13, Python 3.13) with a Waveshare 3.7" 4-gray panel. That panel and the 2.13" black/white (V3) are the only ones seen working on real hardware (`proven` in `panels.py`); the 2.13" looks good from a distance, but at 122 × 250 in two inks a card's small print cannot be read up close whatever the dither. The other 83 panels are checked against Waveshare's real drivers on a pretend connection. It must keep working on Python 3.11 (Raspberry Pi OS 12). Pokemon and One Piece are shown by default; Magic, Yu-Gi-Oh and Disney Lorcana are supported but hidden (`SHOWN` in `games/__init__.py`). New games and panels should each need only one new entry.
 
 The project is public and used by people who are new to the Pi. Error messages say what to do next, and nothing may draw on a panel before its owner has said which panel it is (`setup.sh` asks).
 
