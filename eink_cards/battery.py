@@ -182,6 +182,8 @@ def rate(rows: list[list]) -> float | None:
 
 WAKES = "PiSugar 3"
 DAY = 24 * 3600
+LOOKS, EVERY = 2000, 0.003  # how often, and seconds apart, the charger is looked for: 6 seconds
+ODD = 20  # looks in those that may show a charger with none there: 6 were seen to, 150 with one
 
 
 def _bcd(number: int) -> int:
@@ -262,6 +264,30 @@ def wake_in(seconds: float) -> int:
         return now
 
     return _board(change)
+
+
+def unplugged() -> bool:
+    """Whether a PiSugar 3 is without its charger, going by `LOOKS` looks and not one.
+
+    One reading cannot tell. With a charger that gives too little (a thin cable was
+    enough), the board seen here (firmware 1.0.0) shows it as plugged in only now and
+    then, for less than a thousandth of a second, and a Pi switched off in between
+    was not woken at the time it had set. The bit below it flickers the same way
+    while a charger is trying: together they showed in one look in 13, and without a
+    charger in one in 300, where an answer comes back shifted. So the looks are
+    counted, over long enough to span the seconds in which neither shows.
+    """
+    def watch(bus):
+        odd = 0
+        for look in range(LOOKS):
+            odd += bool(bus.read_byte_data(0x57, 0x02) & 0x84)
+            if odd > min(ODD, LOOKS // 100):
+                return False
+            if look < LOOKS - 1:
+                time.sleep(EVERY)
+        return True
+
+    return _board(watch)
 
 
 def wake_on_charger() -> None:

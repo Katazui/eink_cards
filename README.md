@@ -263,7 +263,7 @@ Each card then costs about a minute of power instead of the whole wait, so the l
 
 The Pi is off most of the time, so there are three ways to get back in:
 
-- 🔌 **Plug in the charger.** It switches on and stays on for as long as it is plugged in.
+- 🔌 **Plug in the charger.** It switches on and stays on for as long as it is plugged in. Use a cable and charger that really charge it: with one that gives too little, the PiSugar shows the charger only now and then, so the slideshow watches for it for up to 6 seconds before it switches the Pi off.
 - 🔘 **Press the PiSugar's button** (short, then long). It stays on for 10 minutes, and for as long as you are then logged in.
 - 👤 **Stay logged in.** It never switches off under someone who is logged in.
 

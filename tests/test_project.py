@@ -1696,6 +1696,7 @@ def pisugar(monkeypatch, tmp_path):
     monkeypatch.setattr(battery, "DEVICE", tmp_path / "i2c-1")
     monkeypatch.setattr(battery, "_open", Bus)
     monkeypatch.setattr(battery, "_runs", lambda _bus, _now: now.runs)  # its clock stands still here
+    monkeypatch.setattr(battery, "LOOKS", 1)  # one look for the charger, so no waiting
     monkeypatch.setattr(battery.time, "time", lambda: now.time)
     monkeypatch.setattr(net, "CACHE", tmp_path / "cache")
     return now
@@ -1864,6 +1865,67 @@ def test_powersave_leaves_the_pi_on_when_someone_may_need_it(why, unattended, pi
         pisugar.runs = False
     cli._power_off(battery.read(), 180, False)
     assert not any("poweroff" in call for call in system)
+
+
+@pytest.mark.parametrize("seen", [0xE8, 0x6C])  # plugged in for a moment, or only trying
+def test_a_charger_that_comes_and_goes_keeps_the_pi_on(seen, nearly_empty, pisugar, system,
+                                                       monkeypatch, capsys):
+    # As seen on a PiSugar 3: the card's reading falls in a gap, a later look does not.
+    board, looks = pisugar.boards[0x57], []
+
+    def sleep(seconds):
+        looks.append(seconds)
+        board[0x02] = seen if looks.count(battery.EVERY) == 3 else 0x68
+
+    monkeypatch.setattr(battery, "LOOKS", 50)
+    monkeypatch.setattr(battery.time, "sleep", sleep)
+    reading = battery.read()
+    assert not reading.plugged
+    cli._power_off(reading, 180, False)
+    assert looks == [battery.EVERY] * 3 and not (net.CACHE / cli.WAKE).exists()
+    assert not any(call.endswith("systemctl poweroff") and "-l" not in call for call in system)
+    assert "a charger is connected" in capsys.readouterr().out
+    # Nor does a low battery shut it down then, though both of its readings fell in gaps.
+    del looks[:]
+    board[0x02] = 0x68
+    cli._low_battery(nearly_empty.args, nearly_empty.config)
+    assert looks.count(battery.EVERY) == 3
+    assert not any(call.endswith("systemctl poweroff") and "-l" not in call for call in system)
+    # Without a charger every look is taken, and then it is switched off.
+    monkeypatch.setattr(battery.time, "sleep", looks.append)
+    del looks[:]
+    board[0x02] = 0x68
+    cli._power_off(battery.read(), 180, False)
+    assert looks.count(battery.EVERY) == 49 and system[-1] == "sudo -n /usr/bin/systemctl poweroff"
+
+
+def test_a_few_answers_that_come_back_shifted_are_not_a_charger(unattended, pisugar, monkeypatch):
+    real, asked = battery._open, []
+    shifted = types.SimpleNamespace(left=0)
+
+    class Shifting:
+        def __init__(self):
+            self.bus = real()
+
+        def read_byte_data(self, address, register):
+            asked.append(register)
+            value = self.bus.read_byte_data(address, register)
+            if register == 0x02 and len(asked) % 7 == 0 and shifted.left:
+                shifted.left -= 1
+                return value >> 1  # as the board was seen to answer, now and then
+            return value
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(battery, "_open", Shifting)
+    monkeypatch.setattr(battery, "LOOKS", 2000)
+    monkeypatch.setattr(battery.time, "sleep", lambda _seconds: None)
+    assert pisugar.boards[0x57][0x02] >> 1 & 0x04
+    shifted.left = battery.ODD
+    assert battery.unplugged() and not shifted.left and len(asked) == 2000
+    shifted.left = battery.ODD + 1  # more than that is a charger
+    assert not battery.unplugged()
 
 
 def test_a_clock_is_only_trusted_to_wake_the_pi_once_it_is_seen_to_move(unattended, pisugar, monkeypatch):

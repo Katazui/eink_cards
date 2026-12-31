@@ -379,6 +379,8 @@ def _low_battery(args, config: dict, planned: bool = False) -> bool:
                   file=sys.stderr)
     if not can or not (planned or time.monotonic() > GRACE):
         return drawn
+    if not _unplugged():
+        return drawn
     _forget_wake()  # or a slow shutdown would set the time to wake at again
     try:
         battery.wake_on_charger()
@@ -437,6 +439,18 @@ def _rest(wait: float, reading, ref: str, args, config: dict, planned: bool = Fa
                     print(f"Could not bring {ref} back: {error}", file=sys.stderr)
 
 
+def _unplugged() -> bool:
+    """Whether the charger stays away for long enough to switch the Pi off. One
+    reading is not enough: see `battery.unplugged`."""
+    try:
+        if battery.unplugged():
+            return True
+        print("Staying on: a charger is connected", flush=True)
+    except BatteryError as error:
+        print(f"Staying on: {error}", file=sys.stderr)
+    return False
+
+
 def _can_powersave() -> bool:
     """Whether powersave, which is on, can work here. If not, say why once, at the
     start: the setting can be put in deck.toml by hand, or the battery changed, and
@@ -484,7 +498,7 @@ def _power_off(reading, wait: float, planned: bool) -> None:
     the first minutes after a person switched it on, so there is always a way in.
     """
     if (reading.model != battery.WAKES or reading.plugged or service.logged_in()
-            or not (planned or time.monotonic() > GRACE)):
+            or not (planned or time.monotonic() > GRACE) or not _unplugged()):
         return
     try:
         if service.clock_is_right():
