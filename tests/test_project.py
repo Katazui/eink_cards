@@ -4,11 +4,14 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import time
 import tomllib
 import types
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -1550,6 +1553,73 @@ def test_only_one_slideshow_runs(deck_file, capsys):
     with cli._only_slideshow():
         assert cli.main(["slideshow"]) == 1
     assert "already running" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="update.sh refuses to run as root")
+def test_update_fetches_then_lets_the_new_version_finish_and_restart(tmp_path):
+    root = Path(cli.__file__).resolve().parent.parent
+    home, log = tmp_path / "home", tmp_path / "log"
+    files = {  # a made-up project, so nothing real is set up, restarted or asked for
+        "setup.sh": '#!/bin/bash\necho setup >> "$LOG"\n[ ! -e "$BROKEN" ]\n',
+        "bin/eink_cards": '#!/bin/bash\necho "eink_cards $*" >> "$LOG"\n',
+        "tools/powersave_setup.sh": '#!/bin/bash\necho powersave >> "$LOG"\n',
+        "tools/pisugar_power.py": "",
+        "stubs/systemctl": "#!/bin/bash\n",  # says the slideshow starts with the Pi
+        "update.sh": (root / "update.sh").read_text(),
+    }
+    env = os.environ | {"HOME": str(home), "LOG": str(log), "BROKEN": str(tmp_path / "broken"),
+                        "PATH": f"{tmp_path / 'origin' / 'stubs'}:{os.environ['PATH']}"}
+
+    def git(where, *words):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        *words], cwd=where, env=env, check=True, capture_output=True)
+
+    def publish(message, **changed):
+        for name, content in changed.items():
+            path = tmp_path / "origin" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            path.chmod(0o755)
+        git(tmp_path / "origin", "add", "-A")
+        git(tmp_path / "origin", "commit", "-m", message)
+
+    def update():
+        log.write_text("")
+        done = subprocess.run([str(tmp_path / "pi" / "update.sh")], env=env, cwd=tmp_path,
+                              capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr, log.read_text().split("\n")[:-1]
+
+    home.mkdir()
+    (tmp_path / "origin").mkdir()
+    git(tmp_path / "origin", "init")
+    publish("The first version", **files)
+    git(tmp_path, "clone", "origin", "pi")
+
+    # The version that is fetched does the rest, so a step added to it runs at once.
+    publish("Add a step", **{"update.sh": files["update.sh"] + 'echo "a new step" >> "$LOG"\n'})
+    code, said, did = update()
+    assert code == 0 and "New in this version:\n  Add a step" in said
+    assert did == ["setup", "eink_cards autostart on", "a new step"]
+    code, said, did = update()  # nothing newer: still sets up and restarts, to be sure
+    assert code == 0 and "no newer version" in said
+    assert did == ["setup", "eink_cards autostart on", "a new step"]
+
+    # A problem in setup.sh is told, and the slideshow still runs the new files.
+    (tmp_path / "broken").touch()
+    code, said, did = update()
+    assert code == 1 and "setup.sh did not finish" in said and "eink_cards autostart on" in did
+    (tmp_path / "broken").unlink()
+
+    # A file changed on the Pi stops the update before anything is done, and says how to go on.
+    publish("Change setup", **{"setup.sh": files["setup.sh"] + "# newer\n"})
+    (tmp_path / "pi" / "setup.sh").write_text("my own\n")
+    code, said, did = update()
+    assert code == 1 and "git stash" in said and did == []
+    assert (tmp_path / "pi" / "setup.sh").read_text() == "my own\n"
+
+    shutil.rmtree(tmp_path / "pi" / ".git")
+    code, said, did = update()
+    assert code == 1 and "git clone" in said and did == []
 
 
 def test_autostart_and_settings_control_the_service(deck_file, system):

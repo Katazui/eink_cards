@@ -627,11 +627,14 @@ Start here. It checks SPI, permissions, libraries and the driver, and says how t
 
 ```bash
 cd eink_cards
-git pull
-./setup.sh
+./update.sh
 ```
 
-Your `deck.toml` and your saved cards stay as they are.
+It fetches the new version, runs `./setup.sh` for anything new that version needs (so it asks for your password), and starts the slideshow again with it. Your `deck.toml` and your saved cards stay as they are, and the slideshow goes on with new settings at their defaults.
+
+On a Pi set up before `update.sh` existed, fetch it once by hand with `git pull`, then run `./update.sh`.
+
+With `powersave` on, the Pi is off between cards. Plug in the charger first: that switches it on and keeps it on while you log in and update.
 
 ## 💻 Try it without a Pi
 
