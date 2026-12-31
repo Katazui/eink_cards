@@ -1,3 +1,4 @@
+import calendar
 import importlib
 import importlib.util
 import io
@@ -1567,7 +1568,9 @@ def test_update_fetches_then_lets_the_new_version_finish_and_restart(tmp_path):
         "stubs/systemctl": "#!/bin/bash\n",  # says the slideshow starts with the Pi
         "update.sh": (root / "update.sh").read_text(),
     }
+    # The Pi running the tests may have powersave set up; this one has not.
     env = os.environ | {"HOME": str(home), "LOG": str(log), "BROKEN": str(tmp_path / "broken"),
+                        "EINK_CARDS_HOOK": str(tmp_path / "hook"),
                         "PATH": f"{tmp_path / 'origin' / 'stubs'}:{os.environ['PATH']}"}
 
     def git(where, *words):
@@ -1668,11 +1671,13 @@ def test_the_readme_charts_match_the_settings():
 
 # --- A PiSugar battery, pretended ------------------------------------------
 
+RUNS = battery._runs  # the real one; the pretend board's clock only moves when a test moves it
+
 @pytest.fixture
 def pisugar(monkeypatch, tmp_path):
     """A pretend I2C bus. `boards` holds {address: {register: value}}."""
     boards = {0x57: {0x22: 0x0F, 0x23: 0x8C, 0x2A: 78, 0x02: 0x00, 0x04: 71}}  # 3980 mV, 31 C
-    now = types.SimpleNamespace(time=1_000_000.0, boards=boards, closed=0)
+    now = types.SimpleNamespace(time=1_000_000.0, boards=boards, closed=0, runs=True)
 
     class Bus:
         def read_byte_data(self, address, register):
@@ -1690,6 +1695,7 @@ def pisugar(monkeypatch, tmp_path):
     (tmp_path / "i2c-1").touch()
     monkeypatch.setattr(battery, "DEVICE", tmp_path / "i2c-1")
     monkeypatch.setattr(battery, "_open", Bus)
+    monkeypatch.setattr(battery, "_runs", lambda _bus, _now: now.runs)  # its clock stands still here
     monkeypatch.setattr(battery.time, "time", lambda: now.time)
     monkeypatch.setattr(net, "CACHE", tmp_path / "cache")
     return now
@@ -1707,6 +1713,49 @@ def test_battery_reads_each_pisugar_and_lets_the_bus_go(pisugar):
     pisugar.boards = {0x75: {0xA2: 0x34, 0xA3: 0x12, 0x55: 0x00}}
     assert (battery.read().model, battery.read().plugged) == ("PiSugar 2", False)
     assert pisugar.closed == 5
+
+
+def test_a_board_that_lets_a_question_go_by_is_asked_again(pisugar, monkeypatch):
+    real, asked = battery._open, []
+
+    def open_bus(heard=lambda count: count % 4 == 0):  # only every fourth question
+        bus = real()
+        answer, take = bus.read_byte_data, bus.write_byte_data
+
+        def read(address, register):
+            asked.append(register)
+            if not heard(len(asked)):
+                raise OSError(5, "Input/output error")
+            return answer(address, register)
+
+        def write(address, register, value):
+            asked.append(register)
+            if not heard(len(asked)):
+                raise OSError(5, "Input/output error")
+            take(address, register, value)
+
+        bus.read_byte_data, bus.write_byte_data = read, write
+        return bus
+
+    monkeypatch.setattr(battery, "_open", open_bus)
+    monkeypatch.setattr(battery.time, "sleep", lambda _seconds: None)
+    assert battery.read().model == "PiSugar 3"
+    pisugar.boards[0x57][0x08] = 1
+    assert battery.presses() == 1 and pisugar.boards[0x57][0x08] == 0
+    # One that never answers is still no board at all.
+    monkeypatch.setattr(battery, "_open", lambda: open_bus(lambda _count: False))
+    with pytest.raises(battery.BatteryError, match="no PiSugar answered"):
+        battery.read()
+    # The last step of shutting down keeps asking too: giving up there leaves the Pi on.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("pisugar_power", f"{root}/tools/pisugar_power.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    monkeypatch.setattr(tool.time, "sleep", lambda _seconds: None)
+    pisugar.boards[0x57][0x02] = 0x68
+    asked.clear()
+    tool.cut_power(open_bus(lambda count: count > 30))  # deaf at first, and asked without patience
+    assert pisugar.boards[0x57][0x02] == 0x48
 
 
 def test_battery_says_what_to_do_when_it_cannot_be_read(pisugar, monkeypatch, capsys):
@@ -1769,8 +1818,10 @@ def unattended(pisugar, system, monkeypatch):
 
     monkeypatch.setattr(service, "_run", run)
     service.HOOK.touch()
-    # The board's clock says 23:59:50, with no time to wake at yet.
-    pisugar.boards[0x57] |= {0x02: 0x68, 0x35: 0x23, 0x36: 0x59, 0x37: 0x50, 0x40: 0, 0x45: 0, 0x46: 0, 0x47: 0}
+    # The board's clock says 23:59:50 on a day in 2024, as one that was never given the
+    # time does, with no time to wake at yet.
+    pisugar.boards[0x57] |= {0x02: 0x68, 0x31: 0x24, 0x32: 0x10, 0x33: 0x23, 0x35: 0x23, 0x36: 0x59,
+                             0x37: 0x50, 0x40: 0, 0x45: 0, 0x46: 0, 0x47: 0}
     monkeypatch.setattr(cli.time, "monotonic", lambda: 5000.0)
     return answers
 
@@ -1785,6 +1836,10 @@ def test_powersave_sets_the_time_to_wake_before_switching_off(unattended, pisuga
     assert board[0x40] & 0x80 and board[0x02] & 0x10 and board[0x02] & 0x20
     assert system[-1] == "sudo -n /usr/bin/systemctl poweroff"
     assert "Switching off for 3 minutes" in capsys.readouterr().out
+    # Both clocks are noted, for telling after the wake who switched the Pi on and how long it was off.
+    then = calendar.timegm((2024, 10, 23, 23, 59, 50))
+    assert json.loads((net.CACHE / cli.WAKE).read_text()) == {"wake": then + 180, "board": then,
+                                                              "pi": 1_000_000.0}
     # When the Pi knows the time, the board's clock is set first, in UTC.
     unattended["timedatectl"] = "yes"
     cli._power_off(reading, 180, False)
@@ -1792,7 +1847,7 @@ def test_powersave_sets_the_time_to_wake_before_switching_off(unattended, pisuga
 
 
 @pytest.mark.parametrize("why", ["plugged", "logged in", "just switched on", "another board",
-                                 "board refuses"])
+                                 "board refuses", "clock stands still"])
 def test_powersave_leaves_the_pi_on_when_someone_may_need_it(why, unattended, pisugar, system,
                                                              monkeypatch):
     if why == "plugged":
@@ -1803,20 +1858,76 @@ def test_powersave_leaves_the_pi_on_when_someone_may_need_it(why, unattended, pi
         monkeypatch.setattr(cli.time, "monotonic", lambda: 60.0)
     elif why == "another board":
         pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x12, 0xDD: 0}}
-    else:
+    elif why == "board refuses":
         monkeypatch.setattr(battery, "_put", lambda *_: None)  # nothing written sticks
+    else:
+        pisugar.runs = False
     cli._power_off(battery.read(), 180, False)
     assert not any("poweroff" in call for call in system)
 
 
+def test_a_clock_is_only_trusted_to_wake_the_pi_once_it_is_seen_to_move(unattended, pisugar, monkeypatch):
+    monkeypatch.setattr(battery.time, "sleep", lambda _seconds: None)
+    bus = battery._open()
+    then = calendar.timegm((2024, 10, 23, 23, 59, 50))
+    assert battery._clock(bus) == then and not RUNS(bus, then)
+    pisugar.boards[0x57][0x37] = 0x51
+    assert RUNS(bus, then)
+
+
+@pytest.mark.parametrize("why", ["no battery", "another board", "no setup step"])
+def test_the_slideshow_says_why_powersave_cannot_work(why, deck_file, unattended, pisugar, monkeypatch,
+                                                      capsys):
+    assert cli._can_powersave() and not capsys.readouterr().err
+    if why == "no battery":
+        pisugar.boards = {}
+    elif why == "another board":
+        pisugar.boards = {0x75: {0xD0: 0x34, 0xD1: 0x12, 0xDD: 0}}
+    else:
+        service.HOOK.unlink()
+    assert not cli._can_powersave()
+    said = capsys.readouterr().err
+    assert "the Pi stays on between cards" in said
+    assert {"no battery": "no PiSugar answered", "another board": "a PiSugar 2 Plus cannot",
+            "no setup step": "tools/powersave_setup.sh"}[why] in said
+
+
 def test_a_pi_that_woke_itself_switches_off_again_at_once(unattended, pisugar, system, monkeypatch):
+    monkeypatch.setattr(cli.time, "monotonic", lambda: 5000.0)
+    assert not cli._woke_itself()  # nothing was noted: it never switched itself off
+    unattended["timedatectl"] = "no"  # so the board's clock stays where the test put it
+    cli._power_off(battery.read(), 180, False)
+    board = pisugar.boards[0x57]
+    # Three minutes and 45 seconds later it has been up for 40: the board woke it, 5 seconds
+    # late. The board no longer shows the time to wake at as set, which must not matter.
+    board |= {0x33: 0x24, 0x35: 0x00, 0x36: 0x03, 0x37: 0x35, 0x40: 0}
     monkeypatch.setattr(cli.time, "monotonic", lambda: 40.0)
-    # It was to wake at 23:59:05 and has been up for 40 seconds: the board did that.
-    pisugar.boards[0x57] |= {0x40: 0x80, 0x45: 0x23, 0x46: 0x59, 0x47: 0x05}
-    assert battery.woke_itself(40.0)
-    assert not battery.woke_itself(4000.0)  # up for much longer: a person switched it on
-    cli._power_off(battery.read(), 180, battery.woke_itself(40.0))
+    assert cli._woke_itself()
+    system.clear()
+    cli._power_off(battery.read(), 180, cli._woke_itself())
     assert system[-1] == "sudo -n /usr/bin/systemctl poweroff"
+
+
+@pytest.mark.parametrize("why", ["up for long", "early", "a day later", "note spoiled", "no date"])
+def test_a_pi_that_a_person_switched_on_is_not_taken_for_one_that_woke_itself(why, unattended,
+                                                                              pisugar, monkeypatch):
+    unattended["timedatectl"] = "no"  # so the board's clock stays where the test put it
+    cli._power_off(battery.read(), 180, False)  # to wake at 00:02:50 the next day
+    board = pisugar.boards[0x57]
+    board |= {0x33: 0x24, 0x35: 0x00, 0x36: 0x03, 0x37: 0x35}
+    monkeypatch.setattr(cli.time, "monotonic", lambda: 40.0)
+    assert cli._woke_itself()
+    if why == "up for long":
+        monkeypatch.setattr(cli.time, "monotonic", lambda: 4000.0)
+    elif why == "early":
+        board |= {0x36: 0x02, 0x37: 0x00}  # switched on a minute and a half before it was due
+    elif why == "a day later":
+        board[0x33] = 0x25  # the same time of day, when the time to wake at comes round again
+    elif why == "note spoiled":
+        (net.CACHE / cli.WAKE).write_text('{"wake": "soon"}')
+    else:
+        board[0x32] = 0x00
+    assert not cli._woke_itself()
 
 
 def test_powersave_needs_a_pisugar_3_and_the_setup_step(deck_file, unattended, pisugar, capsys):
@@ -1856,6 +1967,93 @@ def test_the_root_helper_cuts_power_and_only_moves_the_clock_forwards(pisugar, m
     pisugar.boards[0x57] |= {0x31: 0x27, 0x32: 0x02, 0x33: 0x15}
     tool.take_time(bus)
     assert time.gmtime(moved[0])[:6] == (2027, 2, 15, 2, 5, 16)
+
+
+def test_the_root_helper_counts_the_time_off_on_a_clock_that_was_never_set(pisugar, tmp_path, monkeypatch):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("pisugar_power", f"{root}/tools/pisugar_power.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    bus = battery._open()
+    bus.read_byte_data = lambda _address, register: pisugar.boards[0x57][register]
+    moved = []
+    monkeypatch.setattr(tool.time, "clock_settime", lambda _clock, when: moved.append(when), raising=False)
+    # The Pi starts where it stopped, a little after switching off at 1 800 000 000.
+    monkeypatch.setattr(tool.time, "time", lambda: 1_800_000_020.0)
+    pisugar.boards[0x57] |= {0x31: 0x24, 0x32: 0x10, 0x33: 0x23, 0x35: 0x02, 0x36: 0x05, 0x37: 0x16}
+    then = calendar.timegm((2024, 10, 23, 2, 0, 16))  # five minutes before, by the board
+    note = tmp_path / "wake.json"
+
+    def start(text):
+        note.write_text(text)
+        moved.clear()
+        tool.take_time(bus, str(note))
+        return moved
+
+    assert start(json.dumps({"wake": then + 300, "board": then, "pi": 1_800_000_000.0})) == [1_800_000_300.0]
+    # A board that lost its power and began again says nothing about how long that was.
+    assert start(json.dumps({"board": then + 900, "pi": 1_800_000_000.0})) == []
+    # Never backwards, and nothing in the note can stop the Pi starting.
+    assert start(json.dumps({"board": then, "pi": 1_700_000_000.0})) == []
+    for spoiled in ("", "[]", "{}", '{"board": "x", "pi": 1}', '{"board": 1, "pi": true}', "x" * 5000):
+        assert start(spoiled) == []
+    note.unlink()
+    tool.take_time(bus, str(note))
+    os.symlink("/etc/hostname", note)
+    tool.take_time(bus, str(note))
+    assert moved == []
+    # A clock that does take the time is believed as before, with or without the note.
+    pisugar.boards[0x57] |= {0x31: 0x27, 0x32: 0x02, 0x33: 0x15}
+    note.unlink()
+    assert time.gmtime(start(json.dumps({"board": then, "pi": 1_800_000_000.0}))[0])[:6] == (2027, 2, 15, 2, 5, 16)
+
+
+def test_the_root_helper_sets_again_a_time_to_wake_at_that_shutting_down_missed(pisugar, tmp_path,
+                                                                                monkeypatch):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("pisugar_power", f"{root}/tools/pisugar_power.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    bus = battery._open()
+    board = pisugar.boards[0x57]
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 400.0)  # up for 400 seconds
+    now = calendar.timegm((2024, 10, 23, 23, 59, 50))
+    note = tmp_path / "wake.json"
+
+    def shut_down(wake, noted_at, text=None):
+        board.update({0x31: 0x24, 0x32: 0x10, 0x33: 0x23, 0x35: 0x23, 0x36: 0x59, 0x37: 0x50,
+                      0x40: 0, 0x44: 0, 0x45: 0x11, 0x46: 0x11, 0x47: 0x11})
+        note.write_text(text or json.dumps({"wake": wake, "board": noted_at, "pi": 5.0}))
+        tool.keep_wake(bus, str(note))
+        return [board[register] for register in (0x45, 0x46, 0x47, 0x40, 0x44)]
+
+    untouched = [0x11, 0x11, 0x11, 0, 0]
+    # Noted 200 seconds ago, to wake in 100 more: there is time, so nothing is touched.
+    assert shut_down(now + 100, now - 200) == untouched
+    # It was to wake 20 seconds ago, or will in 3: set for 15 seconds from now, past midnight.
+    again = [0x00, 0x00, 0x05, 0x80, 0x7F]
+    assert shut_down(now - 20, now - 200) == again
+    assert shut_down(now + 3, now - 200) == again
+    # Not a note from before this start, nor a time that passed long ago: someone else is
+    # shutting the Pi down, and it should stay off.
+    assert shut_down(now - 20, now - 500) == untouched
+    assert shut_down(now - 700, now - 390) == untouched
+    assert shut_down(now - 20, now + 50) == untouched
+    # A low battery and `powersave off` take the time out of the note.
+    assert shut_down(0, 0, json.dumps({"board": now - 200, "pi": 5.0})) == untouched
+    for spoiled in ("", "[]", '{"wake": "x", "board": 1, "pi": 1}', '{"wake": 1.5, "board": 1, "pi": 1}'):
+        assert shut_down(0, 0, spoiled) == untouched
+
+
+def test_a_low_battery_and_powersave_off_forget_the_time_to_wake_at(deck_file, unattended, pisugar):
+    unattended["timedatectl"] = "no"
+    cli._power_off(battery.read(), 180, False)
+    assert "wake" in json.loads((net.CACHE / cli.WAKE).read_text())
+    assert cli.main(["powersave", "off"]) == 0
+    then = calendar.timegm((2024, 10, 23, 23, 59, 50))
+    assert json.loads((net.CACHE / cli.WAKE).read_text()) == {"board": then, "pi": 1_000_000.0}
+    (net.CACHE / cli.WAKE).write_text("[]")
+    cli._forget_wake()  # nothing to forget, and nothing goes wrong
 
 
 def test_one_press_of_the_button_brings_the_next_card(deck_file, pisugar, monkeypatch, capsys):

@@ -42,7 +42,7 @@ problems=0
 ./setup.sh || { problems=1; echo "setup.sh did not finish; what it said is above." >&2; }
 
 # Powersave keeps its own copy of one file, owned by root. Renew it if it changed.
-hook=/usr/lib/systemd/system-shutdown/eink_cards
+hook=${EINK_CARDS_HOOK:-/usr/lib/systemd/system-shutdown/eink_cards}  # elsewhere only in tests
 if [ -e "$hook" ] && ! cmp -s tools/pisugar_power.py "$hook"; then
     echo
     echo "Renewing the part that switches the Pi off between cards."

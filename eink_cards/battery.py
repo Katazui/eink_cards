@@ -4,6 +4,7 @@ Reading never writes to the board; only powersave and a low battery do. The regi
 open-source power manager (github.com/PiSugar/pisugar-power-manager-rs).
 """
 
+import calendar
 import json
 import time
 from contextlib import closing
@@ -78,9 +79,38 @@ def _pisugar2(get) -> Reading | None:
 BOARDS = ((0x57, _pisugar3), (0x75, _pisugar2))
 
 
+TRIES = 4  # a PiSugar 3 lets about one question in 200 go by unanswered (seen on firmware 1.0.0)
+
+
 def _open():
     from smbus2 import SMBus  # only needed with a battery, so only looked for here
     return SMBus(1)
+
+
+class _Patient:
+    """A bus that asks again when nothing answers, so one question that the board let
+    go by does not keep the Pi on for a card or lose a press of the button."""
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def _ask(self, call, *words):
+        for left in reversed(range(TRIES)):
+            try:
+                return call(*words)
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(0.005)
+
+    def read_byte_data(self, address, register):
+        return self._ask(self.bus.read_byte_data, address, register)
+
+    def write_byte_data(self, address, register, value):
+        return self._ask(self.bus.write_byte_data, address, register, value)
+
+    def close(self):
+        self.bus.close()
 
 
 def read() -> Reading:
@@ -88,7 +118,7 @@ def read() -> Reading:
         raise BatteryError("I2C, which a PiSugar battery uses to report, is off. Turn it on "
                            "with: sudo raspi-config nonint do_i2c 0")
     try:
-        bus = _open()
+        bus = _Patient(_open())
     except ImportError:
         raise BatteryError("a library is missing; get it with: "
                            "sudo apt-get install python3-smbus2") from None
@@ -167,6 +197,31 @@ def _seconds(bus, first: int) -> int:
             return hours * 3600 + minutes * 60 + seconds
 
 
+def _clock(bus) -> int:
+    """The board's clock, as seconds since 1970. Only good for telling how much time
+    has passed: some boards do not take the time they are given, and count on from
+    the day they were made."""
+    while True:
+        parts = [bus.read_byte_data(0x57, register) for register in (0x31, 0x32, 0x33)]
+        seconds = _seconds(bus, 0x35)
+        if parts == [bus.read_byte_data(0x57, register) for register in (0x31, 0x32, 0x33)]:
+            year, month, day = ((part >> 4) * 10 + (part & 15) for part in parts)
+            try:
+                return calendar.timegm((2000 + year, month, day, 0, 0, 0)) + seconds
+            except ValueError:
+                raise OSError("its clock shows no date") from None
+
+
+def _runs(bus, now: int) -> bool:
+    """Whether the board's clock moves on from `now`. One that stands still would
+    take a time to wake at and never reach it."""
+    for _ in range(30):
+        if _clock(bus) != now:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def _put(bus, register: int, value: int) -> None:
     # Newer boards ignore writes until they are unlocked; older ones ignore the lock.
     bus.write_byte_data(0x57, 0x0B, 0x29)
@@ -177,20 +232,22 @@ def _put(bus, register: int, value: int) -> None:
 def _board(change):
     """Run `change(bus)` on the board. Any trouble is a BatteryError."""
     try:
-        with closing(_open()) as bus:
+        with closing(_Patient(_open())) as bus:
             return change(bus)
     except (OSError, ImportError) as error:
         raise BatteryError(f"the PiSugar could not be set: {error}") from None
 
 
-def wake_in(seconds: float) -> None:
-    """Have the board switch the Pi back on `seconds` from now, by its own clock.
+def wake_in(seconds: float) -> int:
+    """Have the board switch the Pi back on `seconds` from now, by its own clock,
+    and return what that clock says now (see `_clock`).
 
-    Nothing is switched off here. Raises unless the board took the time, so the Pi
-    is never switched off without a way back.
+    Nothing is switched off here. Raises unless the board took the time and its
+    clock is running, so the Pi is never switched off without a way back.
     """
     def change(bus):
-        then = (_seconds(bus, 0x35) + round(seconds)) % DAY
+        now = _clock(bus)
+        then = (now + round(seconds)) % DAY
         for register, value in ((0x45, then // 3600), (0x46, then // 60 % 60), (0x47, then % 60)):
             _put(bus, register, _bcd(value))
         _put(bus, 0x44, 0x7F)  # every day of the week
@@ -199,8 +256,12 @@ def wake_in(seconds: float) -> None:
         _put(bus, 0x02, bus.read_byte_data(0x57, 0x02) | 0x10)
         if _seconds(bus, 0x45) != then or not bus.read_byte_data(0x57, 0x40) & 0x80:
             raise BatteryError("the PiSugar did not take the time to wake at")
+        if not _runs(bus, now):
+            raise BatteryError("the PiSugar's clock is standing still, so it could not "
+                               "switch the Pi back on")
+        return now
 
-    _board(change)
+    return _board(change)
 
 
 def wake_on_charger() -> None:
@@ -234,14 +295,17 @@ def set_clock(now: time.struct_time) -> None:
     _board(change)
 
 
-def woke_itself(uptime: float) -> bool:
-    """Whether the board switched the Pi on at the time it was given, not a person."""
-    def check(bus):
-        late = (_seconds(bus, 0x35) - uptime - _seconds(bus, 0x45)) % DAY
-        return bool(bus.read_byte_data(0x57, 0x40) & 0x80) and (late < 120 or late > DAY - 10)
+def woke_itself(uptime: float, wake) -> bool:
+    """Whether the board switched the Pi on at `wake`, the time by its own clock that
+    it was given, and not a person.
 
+    The board's own registers cannot tell: a PiSugar 3 (firmware 1.0.0) no longer
+    shows the time to wake at as set once it has woken the Pi.
+    """
+    if not isinstance(wake, (int, float)):
+        return False
     try:
-        return _board(check)
+        return -10 < _board(_clock) - uptime - wake < 120
     except BatteryError:
         return False
 

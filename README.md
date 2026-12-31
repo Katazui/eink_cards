@@ -221,7 +221,7 @@ PiSugar 3: 78% full, 3.98 V, on battery, 31°C
 It is using about 8.0% an hour, so about 9.8 hours are left.
 ```
 
-The slideshow notes the battery with each card, so the estimate is measured on your own Pi and appears after an hour or so unplugged. The PiSugar 2 and 3 are read (the S models cannot report). Reading the battery and the button have been seen working on a PiSugar 3; the PiSugar 2 has not been tried.
+The slideshow notes the battery with each card, so the estimate is measured on your own Pi and appears after an hour or so unplugged. The PiSugar 2 and 3 are read (the S models cannot report). The 3, 3 Plus and 3 Air all answer as "PiSugar 3" and work alike. Reading the battery and the button have been seen working on a PiSugar 3; the PiSugar 2 has not been tried.
 
 With a PiSugar 3, its button works the slideshow:
 
@@ -250,7 +250,7 @@ eink_cards settings low_battery off          # never shut down for this
 
 #### 💤 Off between cards
 
-Left on, a Pi 3A+ empties a 5000 mAh battery in about half a day, nearly all of it spent waiting. A PiSugar 3 has a clock that can switch the Pi on, so the Pi can show a card, switch itself off, and be woken for the next one:
+Left on, a Pi 3A+ empties a 5000 mAh battery in about half a day, nearly all of it spent waiting. A PiSugar 3 has a clock that can switch the Pi on, so the Pi can show a card, switch itself off, and be woken for the next one. Every PiSugar 3 has that clock: the 3, the 3 Plus and the 3 Air. No other board can do this here: the S models have no clock and cannot report, and the PiSugar 2's clock is a different one that this project does not set. With those, `powersave on` says so and changes nothing, and the Pi simply stays on.
 
 ```bash
 tools/powersave_setup.sh                     # once; asks for your password
@@ -266,6 +266,8 @@ The Pi is off most of the time, so there are three ways to get back in:
 - 🔌 **Plug in the charger.** It switches on and stays on for as long as it is plugged in.
 - 🔘 **Press the PiSugar's button** (short, then long). It stays on for 10 minutes, and for as long as you are then logged in.
 - 👤 **Stay logged in.** It never switches off under someone who is logged in.
+
+The Pi is only switched off once the PiSugar has confirmed the time to wake at and its clock is seen to be running. If either fails, or the setting is on without the right board or the setup step, the Pi stays on and `journalctl --user -u eink_cards` says why.
 
 ⚠️ This part is new and has not yet been seen through a full night on a real board, so try it first with the charger within reach. The setup step lets your user switch the Pi off without a password, cuts the PiSugar's power once the Pi has shut down, and takes the time from the PiSugar's clock when the Pi starts.
 

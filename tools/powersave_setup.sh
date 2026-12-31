@@ -5,7 +5,8 @@
 # It adds three things that need your password:
 #   - you may switch the Pi off without typing a password (and nothing else)
 #   - when the Pi has shut down, the PiSugar's power is cut, so its clock can wake it
-#   - when the Pi starts, it takes the time from the PiSugar's clock
+#   - when the Pi starts, it takes the time from the PiSugar's clock, or works it out
+#     from how long that clock says the Pi was off
 # Undo it all with: tools/powersave_setup.sh remove
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +17,9 @@ fail() { echo "Error: $*" >&2; exit 1; }
 rule=/etc/sudoers.d/eink_cards
 hook=/usr/lib/systemd/system-shutdown/eink_cards
 unit=/etc/systemd/system/eink_cards-clock.service
+# Where powersave notes both clocks before switching off; % is systemd's own sign.
+note=$(pwd)/cache/wake.json
+note=${note//%/%%}
 
 if [ "${1:-}" = remove ]; then
     bin/eink_cards powersave off || true
@@ -46,7 +50,8 @@ Before=systemd-user-sessions.service
 
 [Service]
 Type=oneshot
-ExecStart=$hook clock
+ExecStart=$hook clock "$note"
+TimeoutStartSec=30
 
 [Install]
 WantedBy=multi-user.target

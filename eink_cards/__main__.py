@@ -70,6 +70,9 @@ ROUND = "round.json"  # the shuffled round being shown, written only when it cha
 MANY = 1000  # more new cards than this at once is a new choice, not a new set
 SPREAD = 4  # new cards are mixed into this many times their number of the cards to come
 AGAIN = 3  # times a card that could not be fetched is asked for again before moving on
+# What powersave notes before switching off: when the Pi is to wake, and the time on
+# the Pi's clock and the board's. tools/pisugar_power.py reads it too, as root.
+WAKE = "wake.json"
 GRACE = 600  # seconds the Pi stays on after a person switched it on, to log in
 # Seconds between the two low readings it takes to act on the battery. The board's
 # percent dips while the Pi works hard, so this outlasts drawing a card.
@@ -291,8 +294,8 @@ def _slideshow(args, config: dict) -> None:
         raise ValueError(f"--minutes must be at least {least:g} to protect the panel")
     cards = _cards(args, config)
     ref, failed = None, 0
-    # Asked now, because setting the next time to wake at replaces this one.
-    planned = config["powersave"] and battery.woke_itself(time.monotonic())
+    # Asked now, because the next time to wake at replaces this one.
+    planned = config["powersave"] and not args.out and _can_powersave() and _woke_itself()
     spare: list[str] = []  # saved cards still to come while there is no connection
     lasting = _lasting(args, config)
     while True:
@@ -376,6 +379,7 @@ def _low_battery(args, config: dict, planned: bool = False) -> bool:
                   file=sys.stderr)
     if not can or not (planned or time.monotonic() > GRACE):
         return drawn
+    _forget_wake()  # or a slow shutdown would set the time to wake at again
     try:
         battery.wake_on_charger()
     except BatteryError as error:
@@ -433,6 +437,46 @@ def _rest(wait: float, reading, ref: str, args, config: dict, planned: bool = Fa
                     print(f"Could not bring {ref} back: {error}", file=sys.stderr)
 
 
+def _can_powersave() -> bool:
+    """Whether powersave, which is on, can work here. If not, say why once, at the
+    start: the setting can be put in deck.toml by hand, or the battery changed, and
+    a Pi that then stays on gives no other sign of it."""
+    try:
+        model = battery.read().model
+    except BatteryError as error:
+        print(f"powersave is on, but the Pi stays on between cards: {error}", file=sys.stderr)
+        return False
+    if model != battery.WAKES:
+        print(f"powersave is on, but the Pi stays on between cards: a {model} cannot switch "
+              f"it back on. That needs a {battery.WAKES}.", file=sys.stderr)
+    elif not service.can_power_off():
+        print("powersave is on, but the Pi stays on between cards. One step first, which "
+              "asks for your password: tools/powersave_setup.sh", file=sys.stderr)
+    else:
+        return True
+    return False
+
+
+def _woke_itself() -> bool:
+    """Whether the Pi is on because powersave had it woken for this card."""
+    try:
+        wake = json.loads((web.CACHE / WAKE).read_text())["wake"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return battery.woke_itself(time.monotonic(), wake)
+
+
+def _forget_wake() -> None:
+    """Take the time to wake at out of the note, where the last step of shutting down
+    would find it. The two clocks stay: the Pi's is still worked out from them."""
+    try:
+        note = json.loads((web.CACHE / WAKE).read_text())
+        if isinstance(note, dict) and note.pop("wake", None) is not None:
+            web.save(web.CACHE / WAKE, json.dumps(note).encode())
+    except (OSError, ValueError):
+        pass
+
+
 def _power_off(reading, wait: float, planned: bool) -> None:
     """Switch the Pi off until the next card is due, if that is safe.
 
@@ -445,10 +489,16 @@ def _power_off(reading, wait: float, planned: bool) -> None:
     try:
         if service.clock_is_right():
             battery.set_clock(time.gmtime())
-        battery.wake_in(wait)
+        now = battery.wake_in(wait)
     except BatteryError as error:
         print(f"Staying on: {error}", file=sys.stderr)
         return
+    try:
+        # Without this the Pi still wakes; it only stays on longer, as if a person woke it.
+        web.save(web.CACHE / WAKE, json.dumps(
+            {"wake": now + round(wait), "board": now, "pi": time.time()}).encode())
+    except OSError as error:
+        print(f"Could not note the time to wake at: {error}", file=sys.stderr)
     print(f"Switching off for {wait / 60:.0f} minutes, until the next card", flush=True)
     if not service.power_off():
         print("Staying on: the Pi could not be switched off. Run tools/powersave_setup.sh",
@@ -670,6 +720,7 @@ def _change(name: str, words: list[str]) -> None:
               "then long)\nand log in within 10 minutes. It stays on while plugged in or "
               "while you are logged in.")
     elif name == "powersave" and words:
+        _forget_wake()
         try:
             battery.no_wake()
         except BatteryError:
