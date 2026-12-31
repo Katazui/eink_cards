@@ -66,6 +66,10 @@ SWITCHES = {"shuffle": "random order", "flip": "turn cards upside down",
             "offline": "show only cards saved on this Pi",
             "powersave": "on a battery, switch the Pi off between cards"}
 STATE = "state.json"
+ROUND = "round.json"  # the shuffled round being shown, written only when it changes
+MANY = 1000  # more new cards than this at once is a new choice, not a new set
+SPREAD = 4  # new cards are mixed into this many times their number of the cards to come
+AGAIN = 3  # times a card that could not be fetched is asked for again before moving on
 GRACE = 600  # seconds the Pi stays on after a person switched it on, to log in
 # Seconds between the two low readings it takes to act on the battery. The board's
 # percent dips while the Pi works hard, so this outlasts drawing a card.
@@ -122,24 +126,87 @@ def _balanced(args, config: dict) -> bool:
     return config["balance"] and not chosen
 
 
+def _lasting(args, config: dict) -> bool:
+    """Whether these are the usual cards, whose place is kept between starts.
+
+    A game, a list or cards asked for just this once must not disturb it.
+    """
+    return (not getattr(args, "cards", None) and not args.game
+            and args.source in (None, config["source"]) and args.offline == config["offline"])
+
+
+def _round(cards: list[str], balance: bool, state: dict) -> tuple[list[str], int]:
+    """The round to show from, and the place in it of the next card.
+
+    Cards that came out since the round began are mixed into the next stretch of it:
+    about one card in SPREAD is new until all were shown. So a new set starts turning
+    up at once and is seen within days, where a round can take months, yet without
+    hundreds of its cards in a row and without starting the round again.
+    """
+    path = web.CACHE / ROUND
+    try:
+        kept = json.loads(path.read_text())
+        known, order = kept["cards"], kept["order"]
+        same = kept["balance"] == balance and len(order) == state["round"]
+    except (OSError, ValueError, KeyError, TypeError):
+        known, order, same = [], [], False
+    step = state.get("step", -1) + 1
+    if same and known != cards:
+        new, now = set(cards) - set(known), set(cards)
+        games = {ref.partition(":")[0] for ref in known}
+        # Another game, or a kind of card, was switched on: shuffle everything afresh.
+        same = len(new) <= MANY and all(ref.partition(":")[0] in games for ref in new)
+        left = [ref for ref in order[step:] if ref in now]
+        same = same and bool(left)  # at the end of a round, the next one has them anyway
+        if same:
+            added, old = iter(random.sample(sorted(new), len(new))), iter(left)
+            places = [True] * len(new) + [False] * min(len(left), len(new) * (SPREAD - 1))
+            random.shuffle(places)
+            order, step = [next(added if place else old) for place in places] + list(old), 0
+            if new:
+                print(f"{len(new)} new card{'s' * (len(new) != 1)}, mixed into the next "
+                      f"{len(places)}", flush=True)
+            web.save(path, json.dumps({"balance": balance, "cards": cards, "order": order}).encode())
+    if not same or step >= len(order):  # a new round, or other choices
+        order, step = _shuffled(cards, state.get("last"), balance)[1], 0
+        web.save(path, json.dumps({"balance": balance, "cards": cards, "order": order}).encode())
+    return order, step
+
+
+def _put_back(shuffle: bool) -> None:
+    """Keep the last card for the next turn, because it could not be fetched.
+
+    Without a connection no card is lost from the round that way. After AGAIN
+    tries the round moves on, so one card whose service keeps failing cannot
+    hold up all the others.
+    """
+    state = _state()
+    place = "step" if shuffle else "position"
+    card, tries = state.get("held") or (None, 0)
+    tries = tries + 1 if card == state.get("last") else 1
+    if tries > AGAIN or state.get(place, -1) < 0:
+        state.pop("held", None)
+    else:
+        state |= {place: state[place] - 1, "held": [state.get("last"), tries]}
+    _remember(state)
+
+
 def _next_card(cards: list[str], shuffle: bool = False, balance: bool = False) -> str:
     """The card after the last one shown, remembered between runs.
 
-    Shuffled, every card comes up before a new round begins.
+    Shuffled, every card comes up before a new round begins, and the round is kept
+    in cache/round.json so that it goes on after the Pi was off.
     """
     state = _state()
     if shuffle:
-        same = (state.get("count"), state.get("balance", False)) == (len(cards), balance)
-        step, seed = state.get("step", -1) + 1, state.get("seed")
-        order = _order(cards, seed, balance) if same and seed is not None else []
-        if step >= len(order):  # a new round, or the cards or settings changed
-            step = 0
-            seed, order = _shuffled(cards, state.get("last"), balance)
-        state |= {"step": step, "seed": seed, "count": len(cards), "balance": balance}
+        order, step = _round(cards, balance, state)
+        state |= {"step": step, "round": len(order)}
         card = order[step]
     else:
         state["position"] = (state.get("position", -1) + 1) % len(cards)
         card = cards[state["position"]]
+    if (state.get("held") or [card])[0] != card:
+        del state["held"]  # the round has moved on from the card that was put back
     state["last"] = card
     _remember(state)
     return card
@@ -227,10 +294,13 @@ def _slideshow(args, config: dict) -> None:
     # Asked now, because setting the next time to wake at replaces this one.
     planned = config["powersave"] and battery.woke_itself(time.monotonic())
     spare: list[str] = []  # saved cards still to come while there is no connection
+    lasting = _lasting(args, config)
     while True:
-        # Shuffle again for every round.
-        for ref in (_shuffled(cards, ref, _balanced(args, config))[1]
-                    if args.shuffle else cards):
+        if lasting:  # one card, from the round that is kept between starts
+            turn = [_next_card(cards, args.shuffle, _balanced(args, config))]
+        else:  # shuffle again for every round
+            turn = (_shuffled(cards, ref, _balanced(args, config))[1] if args.shuffle else cards)
+        for ref in turn:
             try:
                 # Before the card, so a warning takes its place and costs one refresh.
                 if not (_low_battery(args, config, planned) or _show_card(ref, args, config)):
@@ -239,6 +309,8 @@ def _slideshow(args, config: dict) -> None:
                 # Every card asks the network first, so the show is back to normal
                 # with the first card after the connection returns.
                 print(f"No connection for {ref}: {error}", file=sys.stderr)
+                if lasting:
+                    _put_back(args.shuffle)
                 if not _show_saved(cards, spare, args, config):
                     time.sleep(30)
                     continue
@@ -255,6 +327,11 @@ def _slideshow(args, config: dict) -> None:
             if config["powersave"] and reading and not args.out:
                 _power_off(reading, wait, planned)
             _rest(wait, reading, ref, args, config, planned)  # cut short if the Pi is switching off
+        if lasting:
+            try:
+                cards = _cards(args, config)  # the lists look for new cards once a week
+            except CatalogError as error:
+                print(f"Using the card list from before: {error}", file=sys.stderr)
 
 
 def _low_battery(args, config: dict, planned: bool = False) -> bool:
@@ -796,13 +873,19 @@ def _run(args, config: dict) -> None:
         _show_card(current, args, config)
     elif args.command == "next":
         cards = _cards(args, config)
+        lasting = _lasting(args, config) or not args.shuffle
         try:
             for _ in range(100):
-                if _show_card(_next_card(cards, args.shuffle, _balanced(args, config)),
-                              args, config):
+                # A game or a list for this once gets any card but the one on the
+                # panel, and leaves the slideshow's round as it is.
+                ref = (_next_card(cards, args.shuffle, _balanced(args, config)) if lasting
+                       else _shuffled(cards, _state().get("current"))[1][0])
+                if _show_card(ref, args, config):
                     break
         except web.Unreachable as error:
             print(f"No connection: {error}", file=sys.stderr)
+            if lasting:
+                _put_back(args.shuffle)
             if not _show_saved(cards, [], args, config):
                 raise
     elif args.command == "download":

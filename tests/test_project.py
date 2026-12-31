@@ -912,6 +912,55 @@ def test_shuffle_shows_every_card_once_per_round(web):
     assert cli._next_card(["a"], True) == cli._next_card(["a"], True) == "a"
 
 
+def test_new_cards_are_mixed_into_the_next_stretch_and_the_round_goes_on(web, capsys):
+    cli.random.seed(1)
+    cards = [f"onepiece:{n}" for n in range(2000)]
+    shown = [cli._next_card(cards, True) for _ in range(500)]
+    more = [*cards, *(f"onepiece:new{n}" for n in range(100))]
+    later = [cli._next_card(more, True) for _ in range(1600)]
+    new = ["new" in ref for ref in later]
+    assert sum(new[:400]) == 100  # all of them soon, about one card in four
+    assert max(sum(new[at:at + 12]) for at in range(400)) < 12  # and never in a row
+    assert sorted(shown + later) == sorted(more)  # nothing repeated, nothing missed
+    assert "100 new cards, mixed into the next 400" in capsys.readouterr().out
+    assert sorted(cli._next_card(more, True) for _ in more) == sorted(more)  # the next round
+
+
+def test_new_cards_at_the_end_of_a_round_wait_for_the_next_one(web):
+    cards = [f"onepiece:{n}" for n in range(5)]
+    for _ in cards:
+        cli._next_card(cards, True)
+    more = [*cards, "onepiece:new"]
+    assert sorted(cli._next_card(more, True) for _ in more) == sorted(more)  # not shown twice
+
+
+def test_a_card_that_is_gone_is_left_out_of_the_round(web):
+    cards = [f"onepiece:{n}" for n in range(9)]
+    shown = [cli._next_card(cards, True) for _ in range(3)]
+    gone = next(ref for ref in cards if ref not in shown)
+    now = [ref for ref in cards if ref != gone]
+    assert sorted(shown + [cli._next_card(now, True) for _ in range(5)]) == sorted(now)
+
+
+def test_another_game_starts_a_new_round(web):
+    cards = [f"onepiece:{n}" for n in range(5)]
+    cli._next_card(cards, True)
+    both = [*cards, "pokemon:a"]
+    assert sorted(cli._next_card(both, True) for _ in both) == sorted(both)
+
+
+@pytest.mark.parametrize("shuffle", [True, False])
+def test_a_card_put_back_comes_again_but_not_for_ever(web, shuffle):
+    cards = list("abcdef")
+    first = cli._next_card(cards, shuffle)
+    for _ in range(cli.AGAIN):
+        cli._put_back(shuffle)
+        assert cli._next_card(cards, shuffle) == first
+    cli._put_back(shuffle)  # tried often enough: the others get their turn
+    rest = [cli._next_card(cards, shuffle) for _ in range(5)]
+    assert sorted([first, *rest]) == cards and "held" not in cli._state()
+
+
 def test_games_take_turns_when_balanced(web):
     cards = [f"pokemon:{n}" for n in range(9)] + ["onepiece:a", "onepiece:b"]
     shown = [cli._next_card(cards, True, True) for _ in range(18)]
@@ -1400,6 +1449,101 @@ def test_night_hours_are_understood_or_refused(deck_file, capsys):
     assert settings.load()["night"] == "00:00-12:00"
     deck_file.write_text(deck_file.read_text().replace('"00:00-12:00"', '"soon"'))
     assert cli.main(["settings"]) == 1 and "night must be" in capsys.readouterr().err
+
+
+class Stop(Exception):
+    pass
+
+
+@pytest.fixture
+def slides(deck_file, monkeypatch):
+    """Start the slideshow on made-up cards, until it has shown so many more."""
+    cards, asked = [f"onepiece:{n}" for n in range(30)], []
+
+    def start(more, *options, show=lambda ref: True):
+        end = len(asked) + more
+
+        def rest(*_):
+            if len(asked) == end:
+                raise Stop
+
+        monkeypatch.setattr(cli, "_cards", lambda *_: list(cards))
+        monkeypatch.setattr(cli, "_low_battery", lambda *_: False)
+        monkeypatch.setattr(cli, "_show_card", lambda ref, *_: asked.append(ref) or show(ref))
+        monkeypatch.setattr(cli, "_show_saved", lambda *_: True)
+        monkeypatch.setattr(cli, "_rest", rest)
+        config = settings.load()
+        with pytest.raises(Stop):
+            cli._slideshow(cli._parser(config).parse_args(["slideshow", *options]), config)
+        return asked
+
+    start.cards = cards
+    return start
+
+
+def test_slideshow_keeps_its_place_and_finds_new_cards(slides):
+    slides(10)
+    slides.cards.append("onepiece:new")
+    shown = slides(10)  # as after the Pi was off
+    assert "onepiece:new" in shown[10:14]
+    assert len(set(shown)) == 20
+
+
+def test_slideshow_in_order_keeps_its_place_too(slides):
+    for _ in range(4):  # as with powersave, which switches the Pi off after every card
+        shown = slides(1, "--no-shuffle")
+    assert shown == slides.cards[:4]
+
+
+def test_one_card_that_keeps_failing_does_not_hold_up_the_slideshow(slides):
+    def show(ref):
+        if ref == "onepiece:7":
+            raise net.Unreachable("HTTP 503")
+        return True
+
+    asked = slides(len(slides.cards) + cli.AGAIN, show=show)  # one round, and its tries
+    assert asked.count("onepiece:7") == 1 + cli.AGAIN
+    assert set(asked) == set(slides.cards)  # every other card still had its turn
+
+
+def test_next_for_one_game_leaves_the_round_alone(deck_file, monkeypatch):
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    assert cli.main(["next"]) == 0
+    before = (net.CACHE / "round.json").read_bytes(), cli._state()["step"]
+    for _ in range(3):
+        assert cli.main(["next", "--game", "onepiece"]) == 0
+    assert cli._state()["current"].startswith("onepiece:")
+    assert ((net.CACHE / "round.json").read_bytes(), cli._state()["step"]) == before
+    config = settings.load()
+    parser = cli._parser(config)
+    assert cli._lasting(parser.parse_args(["slideshow", "--all"]), config)  # as deck.toml says
+    for once in (["--list"], ["--offline"], ["--game", "onepiece"], ["--cards", "base1-4"]):
+        assert not cli._lasting(parser.parse_args(["slideshow", *once]), config)
+
+
+def test_running_slideshow_finds_a_new_card_when_its_list_is_a_week_old(deck_file, web,
+                                                                        monkeypatch, capsys):
+    monkeypatch.setattr(cli, "show", lambda _frame: None)
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:  # a week goes by, and a card comes out
+            old = time.time() - 8 * 86400
+            os.utime(net.CACHE / "onepiece" / "lists" / "dotgg.json", (old, old))
+            monkeypatch.setitem(ONE_PIECE, "data", [*ONE_PIECE["data"], _op("OP02-001", "New Hat")])
+        if len(waits) == 9:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    assert cli.main(["slideshow"]) == 130
+    said = capsys.readouterr().out
+    assert "1 new card, mixed" in said and "(onepiece:OP02-001)" in said
+    # Quiet meanwhile: the list was asked for at the start and after the week, and
+    # no picture twice.
+    assert sum("api.dotgg" in url for url in web) == 2
+    pictures = [url for url in web if "static.dotgg" in url]
+    assert len(pictures) == len(set(pictures))
 
 
 def test_only_one_slideshow_runs(deck_file, capsys):

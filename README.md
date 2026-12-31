@@ -335,7 +335,7 @@ eink_cards settings fit default              # back to the panel's own look
 | `panel` | the connected panel (see [below](#%EF%B8%8F-supported-panels)) |
 | `games` | which games `next` and `slideshow` show, or `all` |
 | `source` | `all` for every card of those games, `list` for only your list |
-| `shuffle` | `on` for random order, each card once before any repeats (except with `balance`) |
+| `shuffle` | `on` for random order, each card once before any repeats (except with `balance`). It keeps its place when the Pi restarts, and new cards, looked for once a week, are mixed into the cards that come next |
 | `balance` | `on` makes the games take turns when every card is shuffled; smaller games then repeat sooner |
 | `offline` | `on` shows only cards saved on the Pi |
 | `night` | hours when cards change less often, such as `21:00-09:00` or `9pm-9am`, or `off` |
